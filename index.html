@@ -3754,161 +3754,755 @@ function drawHud(t) {
 }
 
 /* ---------- The entrances of the bosses ---------- */
-// The host counts the seconds, so everybody sees the same moment. Each boss has: act (who is on the stage), floor (on the ground), light (glowing things), screen (in front of everything) and cues (what happens when).
+// The host counts the seconds, so everybody sees the same moment. Each boss in STAGES has:
+//   show    the second when the camera has found the boss
+//   close   how near the camera is at the end, zoom how near it is before that, dark how dark the ground gets
+//   cues    [second, what happens then]: sounds, sparks and shaking
+//   act     who is on the stage right now, a list of changes to ACTOR
+//   floor   drawn on the ground, light: glowing things above it, screen: in front of everything
+// u is always the second of the entrance, t the clock of the game, y the height of the name on the screen.
+// An actor that does nothing special. al: how visible, sc: size, sx and sy: stretched, rot: turned, lift: height in the air, sink: how deep in the ground
+const ACTOR = { a: Math.PI / 2, hp: 1, ch: 0, fl: 0, m: 7, act: 1, al: 1, sc: 1, sx: 1, sy: 1, rot: 0, lift: 0, sink: 0 };
 const stage = { on: false, ty: 0, x: 0, y: 0, t: 0, done: 0, look: 0, cast: [] };
 const cutShort = () => { if (net.host && world.cut && !world.paused) world.cut.t = 99; };
 function stageStep(dt) {
   const c = view.ph === 1 ? view.cut : null;
-  if (!c) { if (stage.on) { stage.on = false; slowTime = slowCount = 0; FX.light('#ffffff', .35); } return; }
-  if (!stage.on || stage.ty !== c.ty || stage.x !== c.x) { Object.assign(stage, { on: true, ty: c.ty, x: c.x, y: c.y, t: c.t, done: c.t, look: 0 }); FX.texts = []; stick.move = stick.aim = null; sound.play('riser'); }
+  if (!c) {
+    if (stage.on) {
+      stage.on = false;
+      slowTime = slowCount = 0;
+      FX.light('#ffffff', .35);
+    }
+    return;
+  }
+  if (!stage.on || stage.ty !== c.ty || stage.x !== c.x) {
+    Object.assign(stage, { on: true, ty: c.ty, x: c.x, y: c.y, t: c.t, done: c.t, look: 0 });
+    FX.texts = [];
+    stick.move = stick.aim = null;
+    sound.play('riser');
+  }
   const S = STAGES[c.ty];
   if (!view.paused) stage.t += dt;
-  stage.t = c.t > stage.t + .3 ? c.t : Math.min(stage.t, c.t + .3); // with a bad connection it waits for the host. It never goes back, so nothing happens twice
+  // With a bad connection it waits for the host. It never goes back, so nothing happens twice.
+  stage.t = c.t > stage.t + .3 ? c.t : Math.min(stage.t, c.t + .3);
   for (const [at, run] of S.cues) if (at > stage.done && at <= stage.t) run(c.x, c.y);
-  stage.done = Math.max(stage.done, stage.t); stage.look += ((stage.t < 1.6 ? 0 : stage.t < 1.85 ? -1 : stage.t < 2.2 ? 1 : 0) - stage.look) * (1 - Math.exp(-dt * 17));
-  stage.cast = S.act(stage.t).map((o, i) => ({ id: 2 + i, ty: c.ty, a: Math.PI / 2, hp: 1, ch: 0, fl: 0, m: 7, act: 1, al: 1, sc: 1, sx: 1, sy: 1, rot: 0, lift: 0, sink: 0, ...o, x: c.x + (o.x || 0), y: c.y + (o.y || 0) }));
-  view.E = stage.cast.filter(o => o.al > 0); view.warn = []; // nobody else is in the picture
+  stage.done = Math.max(stage.done, stage.t);
+  const look = stage.t < 1.6 ? 0 : stage.t < 1.85 ? -1 : stage.t < 2.2 ? 1 : 0; // the big eye looks left, then right
+  stage.look += (look - stage.look) * (1 - Math.exp(-dt * 17));
+  stage.cast = S.act(stage.t).map((o, i) => ({ ...ACTOR, ...o, id: 2 + i, ty: c.ty, x: c.x + (o.x || 0), y: c.y + (o.y || 0) }));
+  view.E = stage.cast.filter(o => o.al > 0);
+  view.warn = []; // nobody else is in the picture
 }
 // Things that both the floor and the screen use
-const drop = (u, a, b) => 1 - span(u, a, b) ** 2, settle = (u, a) => u < a ? 1 : Math.exp(-(u - a) * 6) * Math.cos((u - a) * 22); // falls faster and faster. shakes after landing
-const rays = (n, seed) => { const r = seeded(seed); return Array.from({ length: n }, (_, i) => { let a = i / n * TAU + r() * .4; const l = [[0, 0]]; for (let k = 1; k < 9; k++) { a += (r() - .5) * .9; const [x, y] = l[k - 1]; l.push([x + Math.cos(a) * (26 + r() * 26), y + Math.sin(a) * (17 + r() * 17)]); } return l; }); };
+const drop = (u, a, b) => 1 - span(u, a, b) ** 2; // falls faster and faster
+const wobbly = (u, a) => u > a ? Math.exp(-(u - a) * 6) * Math.cos((u - a) * 22) : 0; // shakes after landing at second a
+// Crooked lines that run outward from the middle
+const rays = (n, seed) => {
+  const r = seeded(seed);
+  return Array.from({ length: n }, (_, i) => {
+    let a = i / n * TAU + r() * .4;
+    const l = [[0, 0]];
+    for (let k = 1; k < 9; k++) {
+      a += (r() - .5) * .9;
+      const [x, y] = l[k - 1];
+      l.push([x + Math.cos(a) * (26 + r() * 26), y + Math.sin(a) * (17 + r() * 17)]);
+    }
+    return l;
+  });
+};
 const CRACKS = rays(11, 5);
-function path(list, k) { const n = k * (list.length - 1); g.beginPath(); g.moveTo(...list[0]); for (let i = 1; i < list.length; i++) { const f = clamp(n - i + 1, 0, 1); if (!f) break; const [x, y] = list[i - 1], [X, Y] = list[i]; g.lineTo(x + (X - x) * f, y + (Y - y) * f); } g.stroke(); }
-const bolt = (x, y) => { for (let k = 0; k < 3; k++) FX.bolts.push({ x: x + rnd(-10, 10), y: y - 620, a: Math.PI / 2, len: 620, life: .18 }); FX.burst(x, y, '#d9a8ff', 26, 420); FX.light('#b87aff', .35); sound.play('beam'); };
-const land = (x, y, col, bump = 18) => { FX.ring(x, y + 30, 460, col, .8); FX.ring(x, y + 30, 230, '#ffffff', .5); FX.burst(x, y + 30, col, 70, 760, 6); FX.bump(bump); sound.play('big'); };
-// Words on the screen. big: size, y: height on the screen
-const say2 = (text, size, x, y, col, al = 1) => { if (al > 0) { g.globalAlpha = al; label(text, x, y, fit(text, size), col); g.globalAlpha = 1; } };
+// Draws the first part of a line. k: how much of it, 0 to 1
+function path(list, k) {
+  const n = k * (list.length - 1);
+  g.beginPath();
+  g.moveTo(...list[0]);
+  for (let i = 1; i < list.length; i++) {
+    const f = clamp(n - i + 1, 0, 1);
+    if (!f) break;
+    const [x, y] = list[i - 1], [X, Y] = list[i];
+    g.lineTo(x + (X - x) * f, y + (Y - y) * f);
+  }
+  g.stroke();
+}
+const bolt = (x, y) => {
+  for (let k = 0; k < 3; k++) FX.bolts.push({ x: x + rnd(-10, 10), y: y - 620, a: Math.PI / 2, len: 620, life: .18 });
+  FX.burst(x, y, '#d9a8ff', 26, 420);
+  FX.light('#b87aff', .35);
+  sound.play('beam');
+};
+const land = (x, y, col, bump = 18) => {
+  FX.ring(x, y + 30, 460, col, .8);
+  FX.ring(x, y + 30, 230, '#ffffff', .5);
+  FX.burst(x, y + 30, col, 70, 760, 6);
+  FX.bump(bump);
+  sound.play('big');
+};
+const titleFont = size => { g.font = '700 ' + size + 'px "Chakra Petch",system-ui,sans-serif'; };
+// Calls draw(letter, number, middle, width) for every letter of a centered name
+const letters = (name, size, draw) => {
+  titleFont(size);
+  let x = SW / 2 - g.measureText(name).width / 2;
+  [...name].forEach((l, i) => {
+    titleFont(size);
+    const w = g.measureText(l).width;
+    draw(l, i, x + w / 2, w);
+    x += w;
+  });
+};
+// Words on the screen
+const headline = (text, size, x, y, col, al = 1) => {
+  if (al > 0) {
+    g.globalAlpha = al;
+    label(text, x, y, fit(text, size), col);
+    g.globalAlpha = 1;
+  }
+};
+// The eye of the Overlord fills the screen, looks around, and you fall into it
+function bigEye(u) {
+  const X = SW / 2,
+    Y = SH / 2,
+    open = ease(span(u, 1.05, 1.5)) * (1 - (u > 2 && u < 2.16 ? .9 : 0)),
+    into = 1 + ease(span(u, 2.45, 2.95)) ** 2 * 9,
+    w = Math.min(SW * .44, 620) * into,
+    h = w * .46 * open;
+  g.globalAlpha = Math.min(1, u * 2.5) * (1 - span(u, 2.8, 2.95));
+  g.fillStyle = '#07030d';
+  g.fillRect(0, 0, SW, SH);
+  const lid = (o = 0) => {
+    g.beginPath();
+    g.moveTo(X - w - o, Y);
+    g.quadraticCurveTo(X, Y - h * 2 - o, X + w + o, Y);
+    g.quadraticCurveTo(X, Y + h * 2 + o, X - w - o, Y);
+    g.closePath();
+  };
+  if (open > .02) {
+    lid(16);
+    g.fillStyle = '#5a1f86';
+    g.fill();
+    g.save();
+    lid();
+    g.clip();
+    g.fillStyle = '#e6dccb';
+    g.fillRect(0, 0, SW, SH);
+    const r = seeded(4);
+    g.strokeStyle = '#b0304a';
+    for (let i = 0; i < 26; i++) {
+      const s = i % 2 ? 1 : -1, yy = Y + (r() - .5) * w * .8;
+      let x = X + s * w, q = yy;
+      g.lineWidth = 1 + r() * 3;
+      g.beginPath();
+      g.moveTo(x, q);
+      for (let k = 0; k < 5; k++) {
+        x -= s * w * .1;
+        q += (r() - .5) * 40 + (Y - q) * .1;
+        g.lineTo(x, q);
+      }
+      g.stroke();
+    }
+    const R = w * .36;
+    g.translate(X + stage.look * w * .34, Y);
+    for (const [k, c] of [[1.06, '#1a0526'], [1, '#7a1fd0'], [.8, '#b04dff'], [.6, '#e08aff']]) {
+      circle(0, 0, R * k);
+      g.fillStyle = c;
+      g.fill();
+    }
+    g.strokeStyle = '#4a0f86';
+    g.lineWidth = 3;
+    for (let i = 0; i < 40; i++) {
+      const a = i / 40 * TAU;
+      g.beginPath();
+      g.moveTo(Math.cos(a) * R * .45, Math.sin(a) * R * .45);
+      g.lineTo(Math.cos(a) * R * .97, Math.sin(a) * R * .97);
+      g.stroke();
+    }
+    oval(0, 0, R * .2, R * .62, '#08020d');
+    oval(-R * .34, -R * .36, R * .15, R * .11, '#ffffffdd');
+    g.restore();
+  }
+  g.globalAlpha = 1;
+}
 const STAGES = {
   // The ground cracks open, blow after blow, and it bursts out.
   [KERNEL]: {
     show: 2.6,
-    cues: [...[.5, 1.05, 1.6].map((t, i) => [t, (x, y) => { FX.bump(7 + i * 4); FX.ring(x, y + 30, 160 + i * 90, '#ff7a3a', .5); FX.burst(x, y + 30, '#8a5a3a', 24, 420, 7); sound.play('thud'); }]),
-      [2.15, (x, y) => { land(x, y, '#ff5a2a', 20); FX.fire(x, y, 330, 1.1); for (const [i, c] of ['#6a4632', '#8a5a3a', '#ff8a3d'].entries()) FX.burst(x, y, c, 60, 900 - i * 120, 12 - i * 3); FX.light('#ff7a2a', .8); }],
-      [3, (x, y) => { sound.play('growl'); FX.bump(10); FX.ring(x, y, 620, '#ff3c28', .9); }], [3.35, (x, y) => FX.ring(x, y, 620, '#ff3c28', .9)], [3.7, (x, y) => FX.ring(x, y, 620, '#ff3c28', .9)]],
-    act: u => { const up = span(u, 2.1, 2.45), roar = u > 3 && u < 4.1 ? Math.sin(u * 40) * .035 : 0; return [{ al: u > 2.1 ? 1 : 0, sink: 170 * (1 - up) ** 2, sc: 1.12 + roar, sx: 1 + settle(u, 2.45) * .12 * (u > 2.45), sy: 1 - settle(u, 2.45) * .12 * (u > 2.45) }]; },
+    cues: [
+      ...[.5, 1.05, 1.6].map((t, i) => [t, (x, y) => {
+        FX.bump(7 + i * 4);
+        FX.ring(x, y + 30, 160 + i * 90, '#ff7a3a', .5);
+        FX.burst(x, y + 30, '#8a5a3a', 24, 420, 7);
+        sound.play('thud');
+      }]),
+      [2.15, (x, y) => {
+        land(x, y, '#ff5a2a', 20);
+        FX.fire(x, y, 330, 1.1);
+        for (const [i, c] of ['#6a4632', '#8a5a3a', '#ff8a3d'].entries()) FX.burst(x, y, c, 60, 900 - i * 120, 12 - i * 3);
+        FX.light('#ff7a2a', .8);
+      }],
+      [3, (x, y) => {
+        sound.play('growl');
+        FX.bump(10);
+        FX.ring(x, y, 620, '#ff3c28', .9);
+      }],
+      [3.35, (x, y) => FX.ring(x, y, 620, '#ff3c28', .9)],
+      [3.7, (x, y) => FX.ring(x, y, 620, '#ff3c28', .9)]
+    ],
+    act: u => {
+      const up = span(u, 2.1, 2.45), roar = u > 3 && u < 4.1 ? Math.sin(u * 40) * .035 : 0;
+      return [{
+        al: u > 2.1 ? 1 : 0,
+        sink: 170 * (1 - up) ** 2,
+        sc: 1.12 + roar,
+        sx: 1 + wobbly(u, 2.45) * .12,
+        sy: 1 - wobbly(u, 2.45) * .12
+      }];
+    },
     floor(u) {
-      const k = [.5, 1.05, 1.6, 2.15].reduce((s, a) => s + .25 * ease(span(u, a, a + .16)), 0); g.translate(stage.x, stage.y + 34); g.lineJoin = 'round';
-      for (const [w, c] of [[15, '#140605'], [7, '#ff5a1a'], [2.6, '#ffe08a']]) { g.strokeStyle = c; g.lineWidth = w; for (const l of CRACKS) path(l, k); }
+      const k = [.5, 1.05, 1.6, 2.15].reduce((s, a) => s + .25 * ease(span(u, a, a + .16)), 0);
+      g.translate(stage.x, stage.y + 34);
+      g.lineJoin = 'round';
+      for (const [w, c] of [[15, '#140605'], [7, '#ff5a1a'], [2.6, '#ffe08a']]) {
+        g.strokeStyle = c;
+        g.lineWidth = w;
+        for (const l of CRACKS) path(l, k);
+      }
       if (u > 2.1) oval(0, 0, 100 * span(u, 2.1, 2.3), 52 * span(u, 2.1, 2.3), '#170605');
     },
-    light(u) { for (const l of CRACKS) glow(stage.x + l[4][0], stage.y + 34 + l[4][1], 90, '#ff5a1a', .3 * span(u, .5, 2)); if (u > 2.1) glow(stage.x, stage.y + 40, 230, '#ff6a1a', .6 * drop(u, 2.1, 4.6)); },
+    light(u) {
+      for (const l of CRACKS) glow(stage.x + l[4][0], stage.y + 34 + l[4][1], 90, '#ff5a1a', .3 * span(u, .5, 2));
+      if (u > 2.1) glow(stage.x, stage.y + 40, 230, '#ff6a1a', .6 * drop(u, 2.1, 4.6));
+    },
     screen(u, y) {
-      const k = span(u, 3.15, 3.35), s = 1 + (1 - k) ** 2 * 2.6; if (!k) return;
-      g.save(); g.translate(SW / 2, y); g.scale(s, s); if (u < 4.1 && !calm) g.translate(rnd(-3, 3), rnd(-3, 3)); for (const [d, c] of [[5, '#b3180c'], [0, '#ffe9a0']]) say2('KERNEL PANIC', 118, 0, d, c, k); g.restore();
+      const k = span(u, 3.15, 3.35), s = 1 + (1 - k) ** 2 * 2.6;
+      if (!k) return;
+      g.save();
+      g.translate(SW / 2, y);
+      g.scale(s, s);
+      if (u < 4.1 && !calm) g.translate(rnd(-3, 3), rnd(-3, 3));
+      for (const [d, c] of [[5, '#b3180c'], [0, '#ffe9a0']]) headline('KERNEL PANIC', 118, 0, d, c, k);
+      g.restore();
     }
   },
   // Its eye opens in front of you. Then you see how big it is.
   [OVERLORD]: {
     zoom: .8, show: 3.9, close: .6,
-    cues: [[.9, () => sound.play('alarm')], [1.15, () => { sound.play('down'); FX.bump(6); }], [2.75, () => { FX.light('#c88aff', 1); sound.play('beam'); }], [3.1, (x, y) => bolt(x - 260, y + 60)], [3.4, (x, y) => bolt(x + 280, y + 20)], [3.7, (x, y) => bolt(x - 90, y + 120)], [4, (x, y) => land(x, y, '#a13dff', 14)]],
+    cues: [
+      [.9, () => sound.play('alarm')],
+      [1.15, () => {
+        sound.play('down');
+        FX.bump(6);
+      }],
+      [2.75, () => {
+        FX.light('#c88aff', 1);
+        sound.play('beam');
+      }],
+      [3.1, (x, y) => bolt(x - 260, y + 60)],
+      [3.4, (x, y) => bolt(x + 280, y + 20)],
+      [3.7, (x, y) => bolt(x - 90, y + 120)],
+      [4, (x, y) => land(x, y, '#a13dff', 14)]
+    ],
     act: u => [{ al: u > 2.8 ? 1 : 0, lift: 420 * (1 - ease(span(u, 2.8, 4))), sc: 1.15, a: u * 1.4 }],
-    light(u, t) { if (u < 3) return; const k = ease(span(u, 4, 4.3)); for (let i = 0; i < 3; i++) { const a = u * 1.4 + i * TAU / 3, X = stage.x + Math.cos(a) * 900 * k, Y = stage.y + Math.sin(a) * 900 * k; for (const [w, c] of [[30, '#a13dff44'], [13, '#d06bffaa'], [4, '#ffffff']]) line(stage.x, stage.y, X, Y, w, c); } },
-    screen(u, y, t) {
-      if (u < 2.95) { // the eye fills the screen
-        const X = SW / 2, Y = SH / 2, open = ease(span(u, 1.05, 1.5)) * (1 - (u > 2 && u < 2.16 ? .9 : 0)), into = 1 + ease(span(u, 2.45, 2.95)) ** 2 * 9, w = Math.min(SW * .44, 620) * into, h = w * .46 * open;
-        g.globalAlpha = Math.min(1, u * 2.5) * (1 - span(u, 2.8, 2.95)); g.fillStyle = '#07030d'; g.fillRect(0, 0, SW, SH);
-        const lid = (o = 0) => { g.beginPath(); g.moveTo(X - w - o, Y); g.quadraticCurveTo(X, Y - h * 2 - o, X + w + o, Y); g.quadraticCurveTo(X, Y + h * 2 + o, X - w - o, Y); g.closePath(); };
-        if (open > .02) {
-          lid(16); g.fillStyle = '#5a1f86'; g.fill(); g.save(); lid(); g.clip(); g.fillStyle = '#e6dccb'; g.fillRect(0, 0, SW, SH);
-          const r = seeded(4); g.strokeStyle = '#b0304a'; for (let i = 0; i < 26; i++) { const s = i % 2 ? 1 : -1, yy = Y + (r() - .5) * w * .8; let x = X + s * w, q = yy; g.lineWidth = 1 + r() * 3; g.beginPath(); g.moveTo(x, q); for (let k = 0; k < 5; k++) { x -= s * w * .1; q += (r() - .5) * 40 + (Y - q) * .1; g.lineTo(x, q); } g.stroke(); }
-          const R = w * .36; g.translate(X + stage.look * w * .34, Y);
-          for (const [k, c] of [[1.06, '#1a0526'], [1, '#7a1fd0'], [.8, '#b04dff'], [.6, '#e08aff']]) { circle(0, 0, R * k); g.fillStyle = c; g.fill(); }
-          g.strokeStyle = '#4a0f86'; g.lineWidth = 3; for (let i = 0; i < 40; i++) { const a = i / 40 * TAU; g.beginPath(); g.moveTo(Math.cos(a) * R * .45, Math.sin(a) * R * .45); g.lineTo(Math.cos(a) * R * .97, Math.sin(a) * R * .97); g.stroke(); }
-          oval(0, 0, R * .2, R * .62, '#08020d'); oval(-R * .34, -R * .36, R * .15, R * .11, '#ffffffdd'); g.restore();
-        }
-        g.globalAlpha = 1; return;
+    light(u, t) {
+      if (u < 3) return;
+      const k = ease(span(u, 4, 4.3));
+      for (let i = 0; i < 3; i++) {
+        const a = u * 1.4 + i * TAU / 3, X = stage.x + Math.cos(a) * 900 * k, Y = stage.y + Math.sin(a) * 900 * k;
+        for (const [w, c] of [[30, '#a13dff44'], [13, '#d06bffaa'], [4, '#ffffff']]) line(stage.x, stage.y, X, Y, w, c);
       }
-      const name = 'THE OVERLORD', size = fit(name, 104); g.font = '700 ' + size + 'px "Chakra Petch",system-ui,sans-serif'; const all = g.measureText(name).width; let x = SW / 2 - all / 2; // a laser burns the name in, letter by letter
-      const k = span(u, 4, 4.7) * name.length; [...name].forEach((l, i) => { const w = g.measureText(l).width, q = clamp(k - i, 0, 1); if (q) say2(l, size, x + w / 2, y, q < 1 ? '#fff' : mix('#c06bff', Math.max(0, .8 - (k - i) * .15)), 1); g.font = '700 ' + size + 'px "Chakra Petch",system-ui,sans-serif'; x += w; });
-      if (k && k < name.length) { g.fillStyle = '#fff'; g.fillRect(SW / 2 - all / 2 + all * k / name.length - 3, y - size, 6, size * 1.2); }
+    },
+    screen(u, y, t) {
+      if (u < 2.95) { bigEye(u); return; }
+      const name = 'THE OVERLORD', size = fit(name, 104), k = span(u, 4, 4.7) * name.length; // a laser burns the name in, letter by letter
+      letters(name, size, (l, i, x, w) => {
+        if (k <= i) return;
+        const hot = k < i + 1;
+        headline(l, size, x, y, hot ? '#fff' : mix('#c06bff', Math.max(0, .8 - (k - i) * .15)));
+        if (hot) { g.fillStyle = '#fff'; g.fillRect(x - w / 2 + w * (k - i) - 3, y - size, 6, size * 1.2); }
+      });
     }
   },
   // Two streaks of light cross and turn into the twins. Their name comes in two halves.
   [TWIN]: {
     show: 2.25, close: .62,
-    cues: [[.35, () => sound.play('dash')], [.8, () => sound.play('dash')], [1.2, (x, y) => { FX.light('#ffffff', .8); FX.bump(12); FX.burst(x, y, '#ff7ac8', 60, 800, 5); FX.burst(x, y, '#7ac8ff', 60, 800, 5); FX.ring(x, y, 320, '#ffffff', .5); sound.play('big'); }], [1.75, () => sound.play('dash')],
-      [2.3, (x, y) => { FX.ring(x - 170, y, 200, '#ff7ac8', .6); FX.ring(x + 170, y, 200, '#7ac8ff', .6); FX.bump(8); sound.play('beam'); }], [2.75, () => { FX.bump(14); sound.play('thud'); }], [3.4, () => sound.play('growl')]],
-    where: (u, s) => { const k = span(u, .3, 1.2), b = span(u, 1.2, 2); return u < 1.2 ? [s * 900 * (1 - k), -s * 380 * (1 - k)] : [-s * Math.sin(b * Math.PI) * 330 + s * 170 * ease(b), s * Math.sin(b * TAU) * 170]; }, // through each other, around, and back
-    act(u) { return [-1, 1].map(s => { const [x, y] = this.where(u, s), [X, Y] = this.where(u + .03, s); return { x, y, al: u > .3 ? 1 : 0, sc: 1.2, a: u < 1.97 ? Math.atan2(Y - y, X - x) : Math.PI / 2 - s * -.5, lift: u > 2.5 ? Math.abs(Math.sin(u * 6 + s)) * 7 : 0 }; }); },
-    light(u) { g.lineCap = 'round'; if (u > .3) for (const s of [-1, 1]) for (let k = 0; k < 14; k++) { const a = u - k * .022, b = a - .022; if (b < .3 || a > 2.05) continue; const [x, y] = this.where(a, s), [X, Y] = this.where(b, s); g.globalAlpha = 1 - k / 14; line(stage.x + x, stage.y + y, stage.x + X, stage.y + Y, 34 * (1 - k / 14), s < 0 ? '#ff7ac8' : '#7ac8ff'); } },
+    cues: [
+      [.35, () => sound.play('dash')],
+      [.8, () => sound.play('dash')],
+      [1.2, (x, y) => {
+        FX.light('#ffffff', .8);
+        FX.bump(12);
+        FX.burst(x, y, '#ff7ac8', 60, 800, 5);
+        FX.burst(x, y, '#7ac8ff', 60, 800, 5);
+        FX.ring(x, y, 320, '#ffffff', .5);
+        sound.play('big');
+      }],
+      [1.75, () => sound.play('dash')],
+      [2.3, (x, y) => {
+        FX.ring(x - 170, y, 200, '#ff7ac8', .6);
+        FX.ring(x + 170, y, 200, '#7ac8ff', .6);
+        FX.bump(8);
+        sound.play('beam');
+      }],
+      [2.75, () => {
+        FX.bump(14);
+        sound.play('thud');
+      }],
+      [3.4, () => sound.play('growl')]
+    ],
+    // through each other, around, and back
+    where: (u, s) => {
+      const k = span(u, .3, 1.2), b = span(u, 1.2, 2);
+      return u < 1.2 ? [s * 900 * (1 - k), -s * 380 * (1 - k)] : [-s * Math.sin(b * Math.PI) * 330 + s * 170 * ease(b), s * Math.sin(b * TAU) * 170];
+    },
+    act(u) {
+      return [-1, 1].map(s => {
+        const [x, y] = this.where(u, s), [X, Y] = this.where(u + .03, s);
+        return {
+          x,
+          y,
+          al: u > .3 ? 1 : 0,
+          sc: 1.2,
+          a: u < 1.97 ? Math.atan2(Y - y, X - x) : Math.PI / 2 + s * .5,
+          lift: u > 2.5 ? Math.abs(Math.sin(u * 6 + s)) * 7 : 0
+        };
+      });
+    },
+    light(u) {
+      g.lineCap = 'round';
+      if (u > .3) for (const s of [-1, 1]) for (let k = 0; k < 14; k++) {
+        const a = u - k * .022, b = a - .022;
+        if (b < .3 || a > 2.05) continue;
+        const [x, y] = this.where(a, s), [X, Y] = this.where(b, s);
+        g.globalAlpha = 1 - k / 14;
+        line(stage.x + x, stage.y + y, stage.x + X, stage.y + Y, 34 * (1 - k / 14), s < 0 ? '#ff7ac8' : '#7ac8ff');
+      }
+    },
     screen(u, y) {
-      const k = ease(span(u, 2.35, 2.75)), size = fit('THE TWINS', 120); if (!k) return;
-      for (const s of [-1, 1]) { g.save(); g.beginPath(); g.rect(0, s < 0 ? y - size : y - size * .36, SW, s < 0 ? size * .64 : size); g.clip(); say2('THE TWINS', size, SW / 2 + s * (1 - k) * SW * .8, y, s < 0 ? '#ff7ac8' : '#7ac8ff'); g.restore(); }
-      if (u < 3) { g.globalAlpha = 1 - span(u, 2.7, 3); g.fillStyle = '#fff'; g.fillRect(SW / 2 - size * 3 * k, y - size * .37, size * 6 * k, 4); g.globalAlpha = 1; }
+      const k = ease(span(u, 2.35, 2.75)), size = fit('THE TWINS', 120);
+      if (!k) return;
+      for (const s of [-1, 1]) {
+        g.save();
+        g.beginPath();
+        g.rect(0, s < 0 ? y - size : y - size * .36, SW, s < 0 ? size * .64 : size);
+        g.clip();
+        headline('THE TWINS', size, SW / 2 + s * (1 - k) * SW * .8, y, s < 0 ? '#ff7ac8' : '#7ac8ff');
+        g.restore();
+      }
+      if (u < 3) {
+        g.globalAlpha = 1 - span(u, 2.7, 3);
+        g.fillStyle = '#fff';
+        g.fillRect(SW / 2 - size * 3 * k, y - size * .37, size * 6 * k, 4);
+        g.globalAlpha = 1;
+      }
     }
   },
   // Party time: spotlights, a rain of bananas, and the king falls from the sky.
   [KING]: {
     show: 2.6, close: .6,
-    cues: [[.3, () => sound.play('box')], [.9, () => sound.play('ding')], [1.3, () => sound.play('slip')], [1.85, (x, y) => { land(x, y, '#ffe14d', 16); sound.play('boing'); }], [2.45, (x, y) => { FX.ring(x, y + 30, 200, '#ffe14d', .4); sound.play('bump'); }],
-      ...[2.9, 3.4, 3.9, 4.4].map((t, i) => [t, (x, y) => { const c = ['#ff5fd2', '#5dffb0', '#3fe8ff', '#ffd84d'][i]; for (const s of [-1, 1]) FX.burst(x + s * 330, y - 60, c, 34, 620, 6); FX.ring(x, y, 260, c, .5); sound.play(i ? 'farm' : 'evolve'); }])],
-    act: u => { const second = u > 1.85 && u < 2.45 ? Math.sin(span(u, 1.85, 2.45) * Math.PI) * 130 : 0, beat = u > 2.9 ? Math.abs(Math.sin((u - 2.9) * TAU)) : 0, flat = Math.max(0, 1 - Math.abs(u - 1.9) * 9, 1 - Math.abs(u - 2.48) * 9); return [{ al: u > 1.25 ? 1 : 0, lift: u < 1.85 ? 800 * drop(u, 1.25, 1.85) : second + beat * 26, sc: 1.2, sx: 1 + flat * .35, sy: 1 - flat * .35, rot: u > 2.9 ? Math.sin((u - 2.9) * Math.PI) * .16 : u < 1.85 ? (1.85 - u) * 2 : 0 }]; },
-    floor(u, t) { for (let i = 0; i < 26; i++) { const x = stage.x + ((i * 137) % 1100) - 550, y = stage.y + ((i * 83) % 460) - 200, at = .3 + (i * .37 % 1) * 1.7; if (u > at + .4) peel(x, y, i * 1.7, 1); } },
-    light(u, t) { ['#ff2f9a', '#2f9aff', '#ffd02f', '#3fff8a'].forEach((c, i) => { const a = Math.sin(t * 1.6 + i * 1.7) * .5, k = span(u, .1 + i * .15, .3 + i * .15), x = stage.x + (i - 1.5) * 300, X = stage.x + Math.sin(t * 1.3 + i * 2) * 260, Y = stage.y + 40; g.globalAlpha = .2 * k; g.fillStyle = c; g.beginPath(); g.moveTo(x, stage.y - 620); g.lineTo(X - 110, Y); g.lineTo(X + 110, Y); g.fill(); g.globalAlpha = .45 * k; oval(X, Y, 110, 44, c); }); },
+    cues: [
+      [.3, () => sound.play('box')],
+      [.9, () => sound.play('ding')],
+      [1.3, () => sound.play('slip')],
+      [1.85, (x, y) => {
+        land(x, y, '#ffe14d', 16);
+        sound.play('boing');
+      }],
+      [2.45, (x, y) => {
+        FX.ring(x, y + 30, 200, '#ffe14d', .4);
+        sound.play('bump');
+      }],
+      ...[2.9, 3.4, 3.9, 4.4].map((t, i) => [t, (x, y) => {
+        const c = ['#ff5fd2', '#5dffb0', '#3fe8ff', '#ffd84d'][i];
+        for (const s of [-1, 1]) FX.burst(x + s * 330, y - 60, c, 34, 620, 6);
+        FX.ring(x, y, 260, c, .5);
+        sound.play(i ? 'farm' : 'evolve');
+      }])
+    ],
+    act: u => {
+      const second = u > 1.85 && u < 2.45 ? Math.sin(span(u, 1.85, 2.45) * Math.PI) * 130 : 0,
+        beat = u > 2.9 ? Math.abs(Math.sin((u - 2.9) * TAU)) : 0,
+        flat = Math.max(0, 1 - Math.abs(u - 1.9) * 9, 1 - Math.abs(u - 2.48) * 9);
+      return [{
+        al: u > 1.25 ? 1 : 0,
+        lift: u < 1.85 ? 800 * drop(u, 1.25, 1.85) : second + beat * 26,
+        sc: 1.2,
+        sx: 1 + flat * .35,
+        sy: 1 - flat * .35,
+        rot: u > 2.9 ? Math.sin((u - 2.9) * Math.PI) * .16 : u < 1.85 ? (1.85 - u) * 2 : 0
+      }];
+    },
+    floor(u, t) {
+      for (let i = 0; i < 26; i++) {
+        const x = stage.x + ((i * 137) % 1100) - 550, y = stage.y + ((i * 83) % 460) - 200, at = .3 + (i * .37 % 1) * 1.7;
+        if (u > at + .4) peel(x, y, i * 1.7, 1);
+      }
+    },
+    light(u, t) {
+      ['#ff2f9a', '#2f9aff', '#ffd02f', '#3fff8a'].forEach((c, i) => {
+        const k = span(u, .1 + i * .15, .3 + i * .15),
+          x = stage.x + (i - 1.5) * 300,
+          X = stage.x + Math.sin(t * 1.3 + i * 2) * 260,
+          Y = stage.y + 40;
+        g.globalAlpha = .2 * k;
+        g.fillStyle = c;
+        g.beginPath();
+        g.moveTo(x, stage.y - 620);
+        g.lineTo(X - 110, Y);
+        g.lineTo(X + 110, Y);
+        g.fill();
+        g.globalAlpha = .45 * k;
+        oval(X, Y, 110, 44, c);
+      });
+    },
     screen(u, y, t) {
-      for (let i = 0; i < 26; i++) { const at = .1 + (i * .37 % 1) * 1.9, k = (u - at) / .75; if (k > 0 && k < 1) peel((i * 211) % SW, k * SH * 1.1 - 40, i + u * 7, 2.2); }
-      const name = 'BANANA KING', size = fit(name, 116), font = '700 ' + size + 'px "Chakra Petch",system-ui,sans-serif'; g.font = font; let x = SW / 2 - g.measureText(name).width / 2;
-      [...name].forEach((l, i) => { g.font = font; const w = g.measureText(l).width, q = span(u, 2.5 + i * .06, 2.75 + i * .06), s = q < 1 ? q * 1.3 : 1; if (q) { g.save(); g.translate(x + w / 2, y - size * .3 - Math.abs(Math.sin((u - 2.9) * TAU + i * .5)) * 16); g.scale(s, s); g.rotate(Math.sin(t * 5 + i) * .08); say2(l, size, 0, size * .3, i % 2 ? '#fff2a0' : '#ffd21f'); g.restore(); } x += w; });
+      for (let i = 0; i < 26; i++) {
+        const at = .1 + (i * .37 % 1) * 1.9, k = (u - at) / .75;
+        if (k > 0 && k < 1) peel((i * 211) % SW, k * SH * 1.1 - 40, i + u * 7, 2.2);
+      }
+      const name = 'BANANA KING', size = fit(name, 116);
+      letters(name, size, (l, i, x) => {
+        const q = span(u, 2.5 + i * .06, 2.75 + i * .06), s = q < 1 ? q * 1.3 : 1;
+        if (!q) return;
+        g.save();
+        g.translate(x, y - size * .3 - Math.abs(Math.sin((u - 2.9) * TAU + i * .5)) * 16);
+        g.scale(s, s);
+        g.rotate(Math.sin(t * 5 + i) * .08);
+        headline(l, size, 0, size * .3, i % 2 ? '#fff2a0' : '#ffd21f');
+        g.restore();
+      });
     }
   },
   // Acid spreads. Eyes open in it, pair by pair. Then three heads come up.
   [HYDRA]: {
     show: 3.1, close: .58,
-    cues: [[.2, () => sound.play('splat')], ...[.95, 1.35, 1.75].map((t, i) => [t, (x, y) => { sound.play('growl'); FX.burst(x + (i - 1) * 74, y + 16, '#b8ff6a', 14, 220, 4); FX.bump(3); }]), [2.3, (x, y) => { sound.play('big'); FX.bump(14); FX.burst(x, y + 30, '#7dff5a', 90, 620, 7); FX.ring(x, y + 40, 300, '#7dff5a', .7); }],
-      ...[3.35, 3.6, 3.85].map((t, i) => [t, (x, y) => { const X = x + (i - 1) * 60; for (let k = 0; k < 46; k++) { const life = rnd(.5, 1.1); FX.dots.push({ x: X, y: y - 60, vx: (i - 1) * 420 + rnd(-110, 110), vy: rnd(-900, -300), life, max: life, size: rnd(4, 9), color: k % 3 ? '#7dff5a' : '#e4ffb0' }); } FX.bump(9); FX.light('#7dff5a', .25); sound.play('splat'); }]), [4.2, () => sound.play('growl')]],
-    act: u => { const up = ease(span(u, 2.2, 3)); return [{ al: u > 2.2 ? 1 : 0, sink: 190 * (1 - up), sc: 1.15 + (u > 3.3 && u < 4.1 ? .05 * Math.abs(Math.sin(u * 12.5)) : 0), a: Math.PI / 2 + Math.sin(u * 2) * .25 }]; },
-    floor(u, t) {
-      const k = ease(span(u, 0, 1.6)); g.translate(stage.x, stage.y + 44); const blob = (R, c) => { g.beginPath(); for (let i = 0; i <= 90; i++) { const a = i / 90 * TAU, r = R * (1 + .09 * Math.sin(a * 3 + t * 1.6) + .06 * Math.sin(a * 5 - t * 2.1)); g.lineTo(Math.cos(a) * r, Math.sin(a) * r * .5); } g.fillStyle = c; g.fill(); };
-      blob(292 * k, '#0c220a'); blob(276 * k, '#66d62f'); blob(262 * k, '#2a7a1a'); blob(244 * k, '#143c10'); blob(170 * k, '#0d2a0b');
-      for (let i = 0; i < 16; i++) { const p = (t * .7 + i * .37) % 1, a = i * 2.4, r = 230 * k * (i * .29 % 1); g.globalAlpha = 1 - p; g.strokeStyle = '#e0ffb0'; g.lineWidth = 2.4; circle(Math.cos(a) * r, Math.sin(a) * r * .5, 3 + p * 13); g.stroke(); } g.globalAlpha = 1;
+    cues: [
+      [.2, () => sound.play('splat')],
+      ...[.95, 1.35, 1.75].map((t, i) => [t, (x, y) => {
+        sound.play('growl');
+        FX.burst(x + (i - 1) * 74, y + 16, '#b8ff6a', 14, 220, 4);
+        FX.bump(3);
+      }]),
+      [2.3, (x, y) => {
+        sound.play('big');
+        FX.bump(14);
+        FX.burst(x, y + 30, '#7dff5a', 90, 620, 7);
+        FX.ring(x, y + 40, 300, '#7dff5a', .7);
+      }],
+      ...[3.35, 3.6, 3.85].map((t, i) => [t, (x, y) => {
+        const X = x + (i - 1) * 60;
+        for (let k = 0; k < 46; k++) {
+          const life = rnd(.5, 1.1);
+          FX.dots.push({
+            x: X,
+            y: y - 60,
+            vx: (i - 1) * 420 + rnd(-110, 110),
+            vy: rnd(-900, -300),
+            life,
+            max: life,
+            size: rnd(4, 9),
+            color: k % 3 ? '#7dff5a' : '#e4ffb0'
+          });
+        }
+        FX.bump(9);
+        FX.light('#7dff5a', .25);
+        sound.play('splat');
+      }]),
+      [4.2, () => sound.play('growl')]
+    ],
+    act: u => {
+      const up = ease(span(u, 2.2, 3));
+      return [{
+        al: u > 2.2 ? 1 : 0,
+        sink: 190 * (1 - up),
+        sc: 1.15 + (u > 3.3 && u < 4.1 ? .05 * Math.abs(Math.sin(u * 12.5)) : 0),
+        a: Math.PI / 2 + Math.sin(u * 2) * .25
+      }];
     },
-    light(u, t) { glow(stage.x, stage.y + 40, 330, '#5aff3a', .14 * span(u, 0, 1.5)); if (u < 2.5) for (let i = 0; i < 3; i++) { const k = span(u, .95 + i * .4, 1.1 + i * .4) * (1 - span(u, 2.2, 2.4)), blink = Math.sin(t * 3 + i * 2) > .96 ? .1 : 1; if (k) for (const s of [-1, 1]) { const x = stage.x + (i - 1) * 74 + s * 13, y = stage.y + 26 + (i === 1 ? -14 : 0); glow(x, y, 34, '#ffd23d', k); oval(x, y, 8 * k, 6 * k * blink, '#fff3a0'); oval(x, y, 1.8, 6 * k * blink, '#3a1a00'); } } },
+    floor(u, t) {
+      const k = ease(span(u, 0, 1.6));
+      g.translate(stage.x, stage.y + 44);
+      const blob = (R, c) => {
+        g.beginPath();
+        for (let i = 0; i <= 90; i++) {
+          const a = i / 90 * TAU, r = R * (1 + .09 * Math.sin(a * 3 + t * 1.6) + .06 * Math.sin(a * 5 - t * 2.1));
+          g.lineTo(Math.cos(a) * r, Math.sin(a) * r * .5);
+        }
+        g.fillStyle = c;
+        g.fill();
+      };
+      blob(292 * k, '#0c220a');
+      blob(276 * k, '#66d62f');
+      blob(262 * k, '#2a7a1a');
+      blob(244 * k, '#143c10');
+      blob(170 * k, '#0d2a0b');
+      for (let i = 0; i < 16; i++) {
+        const p = (t * .7 + i * .37) % 1, a = i * 2.4, r = 230 * k * (i * .29 % 1);
+        g.globalAlpha = 1 - p;
+        g.strokeStyle = '#e0ffb0';
+        g.lineWidth = 2.4;
+        circle(Math.cos(a) * r, Math.sin(a) * r * .5, 3 + p * 13);
+        g.stroke();
+      }
+      g.globalAlpha = 1;
+    },
+    light(u, t) {
+      glow(stage.x, stage.y + 40, 330, '#5aff3a', .14 * span(u, 0, 1.5));
+      if (u < 2.5) for (let i = 0; i < 3; i++) {
+        const k = span(u, .95 + i * .4, 1.1 + i * .4) * (1 - span(u, 2.2, 2.4)), blink = Math.sin(t * 3 + i * 2) > .96 ? .1 : 1;
+        if (k) for (const s of [-1, 1]) {
+          const x = stage.x + (i - 1) * 74 + s * 13, y = stage.y + 26 + (i === 1 ? -14 : 0);
+          glow(x, y, 34, '#ffd23d', k);
+          oval(x, y, 8 * k, 6 * k * blink, '#fff3a0');
+          oval(x, y, 1.8, 6 * k * blink, '#3a1a00');
+        }
+      }
+    },
     screen(u, y) {
-      const k = span(u, 3.2, 3.6), size = fit('THE HYDRA', 122); if (!k) return; const w = size * 2.6;
-      say2('THE HYDRA', size, SW / 2, y, '#8dff5a', k); g.fillStyle = '#8dff5a'; // it drips
-      for (let i = 0; i < 13; i++) { const x = SW / 2 - w + i * w / 6 + (i * 17 % 11), l = Math.min(24, Math.max(0, u - 3.4 - i * .13 % .6) * (16 + i * 23 % 30)); if (l) { g.beginPath(); g.roundRect(x - 3, y - 4, 6, l, 3); g.fill(); circle(x, y - 4 + l, 5.5); g.fill(); } }
+      const k = span(u, 3.2, 3.6), size = fit('THE HYDRA', 122);
+      if (!k) return;
+      const w = size * 2.6;
+      headline('THE HYDRA', size, SW / 2, y, '#8dff5a', k);
+      g.fillStyle = '#8dff5a'; // it drips
+      for (let i = 0; i < 13; i++) {
+        const x = SW / 2 - w + i * w / 6 + (i * 17 % 11), l = Math.min(24, Math.max(0, u - 3.4 - i * .13 % .6) * (16 + i * 23 % 30));
+        if (l) {
+          g.beginPath();
+          g.roundRect(x - 3, y - 4, 6, l, 3);
+          g.fill();
+          circle(x, y - 4 + l, 5.5);
+          g.fill();
+        }
+      }
     }
   },
   // It gets dark. Eight eyes. A web grows, and she comes down on a thread.
   [WIDOW]: {
     dark: .9, show: 3.6, close: .58,
-    cues: [[.2, () => sound.play('crickets')], ...[.6, .85, 1.1, 1.35].map(t => [t, () => sound.play('click')]), ...[1.75, 1.9, 2.05, 2.2].map(t => [t, () => { sound.play('block'); FX.bump(2); }]), [2.5, () => sound.play('slip')], [3.5, (x, y) => { land(x, y, '#ff3a6a', 16); }], [3.95, () => { sound.play('growl'); FX.light('#ff1f4b', .3); }]],
-    act: u => { const k = span(u, 2.45, 3.5), stop = k < .55 ? ease(k / .55) * .6 : k < .75 ? .6 : .6 + .4 * ((k - .75) / .25) ** 2; return [{ al: u > 2.4 ? 1 : 0, lift: 640 * (1 - stop), rot: u < 3.5 ? Math.sin(u * 7) * .09 : 0, sc: 1.25 + (u > 3.95 && u < 4.6 ? Math.sin(u * 44) * .025 : 0), sy: 1 - settle(u, 3.5) * .16 * (u > 3.5), a: Math.PI / 2 }]; },
-    floor(u) { const k = ease(span(u, 1.7, 2.4)); if (!k) return; g.translate(stage.x, stage.y + 46); g.strokeStyle = '#e6dcee'; g.globalAlpha = .55; g.lineWidth = 2; for (let i = 0; i < 12; i++) { const a = i / 12 * TAU; g.beginPath(); g.moveTo(0, 0); g.lineTo(Math.cos(a) * 420 * k, Math.sin(a) * 210 * k); g.stroke(); } for (let q = 1; q < 8; q++) { const r = q * 54; if (r > 420 * k) break; g.beginPath(); for (let i = 0; i <= 12; i++) { const a = i / 12 * TAU, b = a - TAU / 24; if (i) g.quadraticCurveTo(Math.cos(b) * r * .84, Math.sin(b) * r * .42, Math.cos(a) * r, Math.sin(a) * r * .5); else g.moveTo(r, 0); } g.stroke(); } },
-    light(u, t) { const e = stage.cast[0]; if (e.al && e.lift > 1) line(e.x, e.y - e.lift - 40, e.x, e.y - 900, 3, '#ffffffbb'); if (u > .6 && u < 2.6) [[-34, 0, 13], [34, 0, 13], [-13, -26, 9], [13, -26, 9], [-60, -22, 7], [60, -22, 7], [-32, -46, 6], [32, -46, 6]].forEach(([x, y, r], i) => { const k = span(u, .6 + (i >> 1) * .25, .7 + (i >> 1) * .25) * (1 - span(u, 2.3, 2.5)), b = u > 1.55 && u < 1.65 ? .1 : 1; if (k) { glow(stage.x + x, stage.y - 20 + y, r * 4, '#ff1f3a', k); oval(stage.x + x, stage.y - 20 + y, r * k, r * k * b, '#ff5a6a'); oval(stage.x + x - r * .3, stage.y - 20 + y - r * .3, r * .28, r * .28 * b, '#fff'); } }); },
+    cues: [
+      [.2, () => sound.play('crickets')],
+      ...[.6, .85, 1.1, 1.35].map(t => [t, () => sound.play('click')]),
+      ...[1.75, 1.9, 2.05, 2.2].map(t => [t, () => {
+        sound.play('block');
+        FX.bump(2);
+      }]),
+      [2.5, () => sound.play('slip')],
+      [3.5, (x, y) => land(x, y, '#ff3a6a', 16)],
+      [3.95, () => {
+        sound.play('growl');
+        FX.light('#ff1f4b', .3);
+      }]
+    ],
+    act: u => {
+      const k = span(u, 2.45, 3.5), stop = k < .55 ? ease(k / .55) * .6 : k < .75 ? .6 : .6 + .4 * ((k - .75) / .25) ** 2;
+      return [{
+        al: u > 2.4 ? 1 : 0,
+        lift: 640 * (1 - stop),
+        rot: u < 3.5 ? Math.sin(u * 7) * .09 : 0,
+        sc: 1.25 + (u > 3.95 && u < 4.6 ? Math.sin(u * 44) * .025 : 0),
+        sy: 1 - wobbly(u, 3.5) * .16,
+        a: Math.PI / 2
+      }];
+    },
+    floor(u) {
+      const k = ease(span(u, 1.7, 2.4));
+      if (!k) return;
+      g.translate(stage.x, stage.y + 46);
+      g.strokeStyle = '#e6dcee';
+      g.globalAlpha = .55;
+      g.lineWidth = 2;
+      for (let i = 0; i < 12; i++) {
+        const a = i / 12 * TAU;
+        g.beginPath();
+        g.moveTo(0, 0);
+        g.lineTo(Math.cos(a) * 420 * k, Math.sin(a) * 210 * k);
+        g.stroke();
+      }
+      for (let q = 1; q < 8; q++) {
+        const r = q * 54;
+        if (r > 420 * k) break;
+        g.beginPath();
+        for (let i = 0; i <= 12; i++) {
+          const a = i / 12 * TAU, b = a - TAU / 24;
+          if (i) g.quadraticCurveTo(Math.cos(b) * r * .84, Math.sin(b) * r * .42, Math.cos(a) * r, Math.sin(a) * r * .5);
+          else g.moveTo(r, 0);
+        }
+        g.stroke();
+      }
+    },
+    light(u, t) {
+      const e = stage.cast[0];
+      if (e.al && e.lift > 1) line(e.x, e.y - e.lift - 40, e.x, e.y - 900, 3, '#ffffffbb');
+      if (u < .6 || u > 2.6) return;
+      const eyes = [[-34, 0, 13], [34, 0, 13], [-13, -26, 9], [13, -26, 9], [-60, -22, 7], [60, -22, 7], [-32, -46, 6], [32, -46, 6]];
+      eyes.forEach(([x, y, r], i) => {
+        const k = span(u, .6 + (i >> 1) * .25, .7 + (i >> 1) * .25) * (1 - span(u, 2.3, 2.5)), b = u > 1.55 && u < 1.65 ? .1 : 1;
+        if (k) {
+          glow(stage.x + x, stage.y - 20 + y, r * 4, '#ff1f3a', k);
+          oval(stage.x + x, stage.y - 20 + y, r * k, r * k * b, '#ff5a6a');
+          oval(stage.x + x - r * .3, stage.y - 20 + y - r * .3, r * .28, r * .28 * b, '#fff');
+        }
+      });
+    },
     screen(u, y) {
-      const k = ease(span(u, 3.55, 4.1)), name = 'THE BLACK WIDOW', size = fit(name, 100); if (!k) return; g.strokeStyle = '#efe6f4'; g.lineWidth = 2; // her name hangs in threads
-      for (let i = 0; i < 9; i++) { const x = SW / 2 + (i - 4) * size * .95; g.globalAlpha = .6; g.beginPath(); g.moveTo(SW / 2 + (i - 4) * SW * .16, SH * .1); g.lineTo(x, y - size * .72 - (1 - k) * SH * .6); g.stroke(); } g.globalAlpha = 1;
-      g.save(); g.translate(SW / 2, y - (1 - k) * SH * .6); g.rotate(Math.sin((u - 4.1) * 5) * .02 * Math.exp(-(u - 4.1))); say2(name, size, 0, 0, '#ff3a6a'); g.restore();
+      const k = ease(span(u, 3.55, 4.1)), name = 'THE BLACK WIDOW', size = fit(name, 100);
+      if (!k) return;
+      g.strokeStyle = '#efe6f4';
+      g.lineWidth = 2;
+      // Her name hangs in threads
+      for (let i = 0; i < 9; i++) {
+        const x = SW / 2 + (i - 4) * size * .95;
+        g.globalAlpha = .6;
+        g.beginPath();
+        g.moveTo(SW / 2 + (i - 4) * SW * .16, SH * .1);
+        g.lineTo(x, y - size * .72 - (1 - k) * SH * .6);
+        g.stroke();
+      }
+      g.globalAlpha = 1;
+      g.save();
+      g.translate(SW / 2, y - (1 - k) * SH * .6);
+      g.rotate(Math.sin((u - 4.1) * 5) * .02 * Math.exp(-(u - 4.1)));
+      headline(name, size, 0, 0, '#ff3a6a');
+      g.restore();
     }
   },
   // A countdown to zero, the picture breaks, and suddenly it stands there.
   [ZERO]: {
     dark: .55, zoom: .72, show: 3.2, close: .5,
-    cues: [...[.35, .85, 1.35].map(t => [t, () => { sound.play('load'); sound.play('thud'); FX.bump(4); }]), [1.85, () => { sound.play('slow'); }], ...[2.5, 2.72, 2.94].map(t => [t, () => { sound.play('shoot6'); }]), [3.2, (x, y) => { FX.light('#ffffff', 1); FX.bump(18); FX.ring(x, y, 500, '#8fe0ff', .7); FX.burst(x, y, '#8fe0ff', 90, 900, 5); sound.play('big'); }], [3.9, () => sound.play('growl')]],
-    act: u => { const p = u < 2.5 ? null : u < 2.72 ? [-300, -60] : u < 2.94 ? [310, 30] : u < 3.16 ? [-90, 120] : [0, 0]; if (!p) return []; const f = u < 3.16 ? (u - 2.5) % .22 / .22 : 0; return [{ x: p[0], y: p[1], al: u < 3.16 ? (1 - f) * .8 : 1, sc: 1.2 + (u > 3.16 ? .5 * Math.exp(-(u - 3.16) * 9) : 0), lift: u > 3.16 ? 10 + Math.sin(u * 3) * 8 : 0, sx: u < 3.16 ? 1 - f * .5 : 1 }]; },
+    cues: [
+      ...[.35, .85, 1.35].map(t => [t, () => {
+        sound.play('load');
+        sound.play('thud');
+        FX.bump(4);
+      }]),
+      [1.85, () => sound.play('slow')],
+      ...[2.5, 2.72, 2.94].map(t => [t, () => sound.play('shoot6')]),
+      [3.2, (x, y) => {
+        FX.light('#ffffff', 1);
+        FX.bump(18);
+        FX.ring(x, y, 500, '#8fe0ff', .7);
+        FX.burst(x, y, '#8fe0ff', 90, 900, 5);
+        sound.play('big');
+      }],
+      [3.9, () => sound.play('growl')]
+    ],
+    act: u => {
+      const p = u < 2.5 ? null : u < 2.72 ? [-300, -60] : u < 2.94 ? [310, 30] : u < 3.16 ? [-90, 120] : [0, 0];
+      if (!p) return [];
+      const f = u < 3.16 ? (u - 2.5) % .22 / .22 : 0;
+      return [{
+        x: p[0],
+        y: p[1],
+        al: u < 3.16 ? (1 - f) * .8 : 1,
+        sc: 1.2 + (u > 3.16 ? .5 * Math.exp(-(u - 3.16) * 9) : 0),
+        lift: u > 3.16 ? 10 + Math.sin(u * 3) * 8 : 0,
+        sx: u < 3.16 ? 1 - f * .5 : 1
+      }];
+    },
     screen(u, y, t) {
-      const r = seeded(Math.floor(u * (calm ? 4 : 16))), noisy = (calm ? .3 : 1) * (u < 3.2 ? .35 + span(u, 1.3, 2.4) * .65 : Math.max(0, 1 - (u - 3.2) * 2.4));
-      for (let i = 0; i < 26 * noisy; i++) { g.globalAlpha = .1 + r() * .5; g.fillStyle = ['#8fe0ff', '#ff3a6a', '#ffffff', '#000000'][r() * 4 | 0]; g.fillRect(r() * SW, r() * SH, 30 + r() * 260, 2 + r() * 16 * noisy); } g.globalAlpha = 1;
-      if (u < 2.4) { const n = u < .85 ? 3 : u < 1.35 ? 2 : u < 1.85 ? 1 : 0, at = [1.85, 1.35, .85, .35][n], k = span(u, at, at + .12); if (u > .35) { for (const [d, c] of [[-7, '#ff3a6a'], [7, '#3fe8ff'], [0, '#ffffff']]) say2(String(n), 330 + (1 - k) * 200, SW / 2 + d * (1 + r() * (n ? 0 : 3)), SH / 2 + 90, c, d ? .6 : 1); say2(n === 1 ? 'day to fix it' : 'days to fix it', 30, SW / 2, SH / 2 + 150, '#cfe6ff'); } return; }
-      if (u > 3.16 && u < 3.5) { const k = span(u, 3.16, 3.3); g.globalAlpha = 1 - span(u, 3.3, 3.5); g.fillStyle = '#fff'; g.beginPath(); g.moveTo(0, SH * .86); g.lineTo(SW * k, SH * (.86 - .72 * k) - 9); g.lineTo(SW * k, SH * (.86 - .72 * k) + 9); g.fill(); g.globalAlpha = 1; } // one cut through the whole picture
-      if (u > 3.4) { const size = fit('ZERO DAY', 128), bad = u < 4 || Math.sin(t * 5) > .93; for (let i = 0; i < 5; i++) { const off = bad ? (r() - .5) * 60 : 0; g.save(); g.beginPath(); g.rect(0, y - size + i * size * .26, SW, size * .262); g.clip(); if (bad) { say2('ZERO DAY', size, SW / 2 + off - 8, y, '#ff3a6a', .7); say2('ZERO DAY', size, SW / 2 + off + 8, y, '#3fe8ff', .7); } say2('ZERO DAY', size, SW / 2 + off, y, '#e8f8ff'); g.restore(); } }
+      const r = seeded(Math.floor(u * (calm ? 4 : 16))),
+        noisy = (calm ? .3 : 1) * (u < 3.2 ? .35 + span(u, 1.3, 2.4) * .65 : Math.max(0, 1 - (u - 3.2) * 2.4));
+      for (let i = 0; i < 26 * noisy; i++) {
+        g.globalAlpha = .1 + r() * .5;
+        g.fillStyle = ['#8fe0ff', '#ff3a6a', '#ffffff', '#000000'][r() * 4 | 0];
+        g.fillRect(r() * SW, r() * SH, 30 + r() * 260, 2 + r() * 16 * noisy);
+      }
+      g.globalAlpha = 1;
+      if (u < 2.4) {
+        const n = u < .85 ? 3 : u < 1.35 ? 2 : u < 1.85 ? 1 : 0, at = [1.85, 1.35, .85, .35][n], k = span(u, at, at + .12);
+        if (u > .35) {
+          for (const [d, c] of [[-7, '#ff3a6a'], [7, '#3fe8ff'], [0, '#ffffff']]) {
+            const x = SW / 2 + d * (1 + r() * (n ? 0 : 3));
+            headline(String(n), 330 + (1 - k) * 200, x, SH / 2 + 90, c, d ? .6 : 1);
+          }
+          headline(n === 1 ? 'day to fix it' : 'days to fix it', 30, SW / 2, SH / 2 + 150, '#cfe6ff');
+        }
+        return;
+      }
+      // One cut through the whole picture
+      if (u > 3.16 && u < 3.5) {
+        const k = span(u, 3.16, 3.3);
+        g.globalAlpha = 1 - span(u, 3.3, 3.5);
+        g.fillStyle = '#fff';
+        g.beginPath();
+        g.moveTo(0, SH * .86);
+        g.lineTo(SW * k, SH * (.86 - .72 * k) - 9);
+        g.lineTo(SW * k, SH * (.86 - .72 * k) + 9);
+        g.fill();
+        g.globalAlpha = 1;
+      }
+      if (u > 3.4) {
+        const size = fit('ZERO DAY', 128), bad = u < 4 || Math.sin(t * 5) > .93;
+        for (let i = 0; i < 5; i++) {
+          const off = bad ? (r() - .5) * 60 : 0;
+          g.save();
+          g.beginPath();
+          g.rect(0, y - size + i * size * .26, SW, size * .262);
+          g.clip();
+          if (bad) {
+            headline('ZERO DAY', size, SW / 2 + off - 8, y, '#ff3a6a', .7);
+            headline('ZERO DAY', size, SW / 2 + off + 8, y, '#3fe8ff', .7);
+          }
+          headline('ZERO DAY', size, SW / 2 + off, y, '#e8f8ff');
+          g.restore();
+        }
+      }
     }
   }
 };
-function peel(x, y, a, s) { g.save(); g.translate(x, y); g.rotate(a); g.scale(s, s); g.lineCap = 'round'; for (const [w, c] of [[11, '#6a4a08'], [7.5, '#ffd21f']]) { g.strokeStyle = c; g.lineWidth = w; g.beginPath(); g.arc(0, -9, 14, .35, 2.8); g.stroke(); } g.restore(); }
+// A banana peel. a: turned, s: size
+function peel(x, y, a, s) {
+  g.save();
+  g.translate(x, y);
+  g.rotate(a);
+  g.scale(s, s);
+  g.lineCap = 'round';
+  for (const [w, c] of [[11, '#6a4a08'], [7.5, '#ffd21f']]) {
+    g.strokeStyle = c;
+    g.lineWidth = w;
+    g.beginPath();
+    g.arc(0, -9, 14, .35, 2.8);
+    g.stroke();
+  }
+  g.restore();
+}
 function stageFloor(t) {
   const S = STAGES[stage.ty], q = Math.min(1, stage.t * 2.5, (ENTRANCE[stage.ty] - stage.t) * 3);
-  g.globalAlpha = clamp(q, 0, 1) * (S.dark ?? .5) * (S.dark > .8 ? 1 - .4 * span(stage.t, 3.4, 3.7) : 1); g.fillStyle = '#04030a'; g.fillRect(0, 0, W, H); g.globalAlpha = 1;
-  if (S.floor) { g.save(); S.floor(stage.t, t); g.restore(); g.globalAlpha = 1; }
+  g.globalAlpha = clamp(q, 0, 1) * (S.dark ?? .5) * (S.dark > .8 ? 1 - .4 * span(stage.t, 3.4, 3.7) : 1);
+  g.fillStyle = '#04030a';
+  g.fillRect(0, 0, W, H);
+  g.globalAlpha = 1;
+  if (S.floor) {
+    g.save();
+    S.floor(stage.t, t);
+    g.restore();
+    g.globalAlpha = 1;
+  }
 }
 function stageScreen(t) {
-  const S = STAGES[stage.ty], T = TYPES[stage.ty], u = stage.t, end = ENTRANCE[stage.ty], q = clamp(Math.min(u * 4, (end - u) * 5), 0, 1), bar = SH * .11 * q, at = SH / 2 + (stage.y - cam.y) * scale / hud, y = at > SH * .62 ? SH * .27 : SH * .775; // the name is never in front of the boss
-  g.save(); S.screen(u, y, t); g.restore(); g.globalAlpha = 1;
-  g.fillStyle = '#04030a'; g.fillRect(0, 0, SW, bar); g.fillRect(0, SH - bar, SW, bar);
-  const k = ease(span(u, end - 2.1, end - 1.8)) * q, size = fit(T.tip, 30); if (!k) return;
-  g.font = '700 ' + size + 'px "Chakra Petch",system-ui,sans-serif'; const w = g.measureText(T.tip).width + 40;
-  g.globalAlpha = .8 * k; g.fillStyle = '#04030a'; g.beginPath(); g.roundRect(SW / 2 - w / 2, y + 28, w, size * 1.5, 10); g.fill(); say2(T.tip, size, SW / 2, y + 28 + size * 1.08, '#ffffff', k);
+  const S = STAGES[stage.ty],
+    T = TYPES[stage.ty],
+    u = stage.t,
+    end = ENTRANCE[stage.ty],
+    q = clamp(Math.min(u * 4, (end - u) * 5), 0, 1),
+    bar = SH * .11 * q,
+    bossY = SH / 2 + (stage.y - cam.y) * scale / hud,
+    y = bossY > SH * .62 ? SH * .27 : SH * .775; // the name is never in front of the boss
+  g.save();
+  S.screen(u, y, t);
+  g.restore();
+  g.globalAlpha = 1;
+  g.fillStyle = '#04030a';
+  g.fillRect(0, 0, SW, bar);
+  g.fillRect(0, SH - bar, SW, bar);
+  // The tip under the name
+  const k = ease(span(u, end - 2.1, end - 1.8)) * q, size = fit(T.tip, 30);
+  if (!k) return;
+  titleFont(size);
+  const w = g.measureText(T.tip).width + 40;
+  g.globalAlpha = .8 * k;
+  g.fillStyle = '#04030a';
+  g.beginPath();
+  g.roundRect(SW / 2 - w / 2, y + 28, w, size * 1.5, 10);
+  g.fill();
+  headline(T.tip, size, SW / 2, y + 28 + size * 1.08, '#ffffff', k);
 }
 
 const LESSONS = [ // task, then how to do it with keyboard and mouse, on a phone, and with a controller
@@ -4833,7 +5427,7 @@ function frame(now) {
   unbox(); readPad(dt); moveMe(dt); advance(); refresh(); updateCam(dt); aimPoint();
   handleEvents(view.ev); stageStep(dt);
   for (const e of view.E) if (e.fl && Math.random() < .3) FX.burst(e.x, e.y, TYPES[e.ty].col, 1, 260, 2.5);
-  FX.update(view.slo && view.ph === 1 ? dt * .4 : dt); if (!stage.on) toastLife -= dt;
+  FX.update(view.slo && view.ph === 1 ? dt * .4 : dt); if (!stage.on) toastLife -= dt; // messages wait until the entrance ends
   sound.music(); menus(); draw(now / 1000);
   if (view.ph === 0 || view.ph === 3) portraits(now / 1000);
   prepare();
