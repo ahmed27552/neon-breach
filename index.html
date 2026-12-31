@@ -201,7 +201,7 @@ body.play #bGfx{display:none}
 <script>
 {
 const W = 3600, H = 2000, TAU = Math.PI * 2, PR = 17, MAX_ENEMIES = 40; // the size of a map
-const VERSION = 14; // players need the same version, because the maps must match
+const VERSION = 15; // players need the same version, because the maps must match
 const MAX_PLAYERS = 5, PLAYER_COLORS = ['#3fe8ff', '#ff5fd2', '#b6ff4a', '#ffc53d', '#a488ff'];
 // Bullets carry a number for their owner: 0 to 4 is the slot of a player, 5 and 6 are enemies, 7 is a turret.
 const LATE = .15, TURRET = 7, hostile = b => b.ty === 5 || b.ty === 6;
@@ -246,7 +246,8 @@ const themeOf = wave => wave > 0 && wave % FINAL === 0 ? 6 : Math.max(0, wave - 
 const mapFx = (cls, wave) => { if (themeOf(wave) === 6) return null; const s = MAP_FX[cls][themeOf(wave)], up = s[1] === '+', [name, size] = STATS[s[0]]; return { k: s[0], up, why: s.slice(2), text: (up ? '+' : '-') + Math.round(size * 100) + '% ' + name }; };
 const boost = (cls, wave, k) => { if (themeOf(wave) === 6) return 1; const s = MAP_FX[cls][themeOf(wave)]; return s[0] !== k ? 1 : s[1] === '+' ? 1 + STATS[k][1] : 1 - STATS[k][1]; };
 const ROCK = 0, BARREL = 1, MUSHROOM = 2, BANANA = 3, SPIKES = 4, GOO = 5, STREAM = 6, PORTAL = 7, BOX = 8;
-const VIRUS = 0, WORM = 1, SPY = 2, TROJAN = 3, WALL = 4, HUNTER = 5, LEECH = 6, BOMB = 7, GHOST = 8, PROXY = 9, SNIPER = 10, RANSOM = 11, THIEF = 12, KERNEL = 13, OVERLORD = 14, TWIN = 15, KING = 16, HYDRA = 17, HEAD = 18, WIDOW = 19, ZERO = 20, HITLER = 21, TANK = 22, TROOPER = 23; // from KERNEL to HITLER they are bosses. Tank and Trooper are his army
+const VIRUS = 0, WORM = 1, SPY = 2, TROJAN = 3, WALL = 4, HUNTER = 5, LEECH = 6, BOMB = 7, GHOST = 8, PROXY = 9, SNIPER = 10, RANSOM = 11, THIEF = 12, KERNEL = 13, OVERLORD = 14, TWIN = 15, KING = 16, HYDRA = 17, HEAD = 18, WIDOW = 19, ZERO = 20, HITLER = 21, TANK = 22, TROOPER = 23, NEST = 24, ADWARE = 25, FAKE = 26; // from KERNEL to HITLER they are bosses. Tank and Trooper are his army
+const REGULAR = [...Array(KERNEL).keys(), ADWARE, FAKE]; // the enemies of a normal wave
 const mass = e => clamp((e.r / 17) ** 2, .5, 3); // 1: a normal enemy
 const LOCKED = .62, SHELL = 960, SHELL_WAY = 1150, SHELL_R = 115; // the cannon of a tank: from this ch on the aim stands still, speed and way of the shell, size of its explosion
 const isBoss = ty => ty >= KERNEL && ty <= HITLER, FINAL = 20; // FINAL: the wave of the last boss, and every 20 waves after it
@@ -281,7 +282,10 @@ const TYPES = [
   { n: 'Zero Day', hp: 140, sp: 120, r: 50, sc: 1000, cost: 0, w: 99, col: '#8fe0ff', tip: 'It vanishes and strikes from nowhere. Watch the red circle' },
   { n: 'Hitler', hp: 125, sp: 62, r: 44, sc: 3000, cost: 0, w: 99, col: '#c8b48a', tip: 'His soldiers protect him. Break the row, then hit him' },
   { n: 'Tank', hp: 34, sp: 58, r: 44, sc: 150, cost: 0, w: 99, col: '#8f9a6a', tip: 'Slow and strong. Get behind it' },
-  { n: 'Trooper', hp: 4, sp: 120, r: 17, sc: 30, cost: 0, w: 99, col: '#a8a890', tip: 'They fire in rows. Break the row' }];
+  { n: 'Trooper', hp: 4, sp: 120, r: 17, sc: 30, cost: 0, w: 99, col: '#a8a890', tip: 'They fire in rows. Break the row' },
+  { n: 'Malware nest', hp: 26, sp: 0, r: 40, sc: 120, cost: 0, w: 99, col: '#c8e03a', tip: 'It keeps hatching enemies. Destroy it' },
+  { n: 'Adware', hp: 7, sp: 105, r: 21, sc: 60, cost: 4, w: 9, col: '#ff4fc3', tip: 'It fills your screen with ads until you destroy it' },
+  { n: 'Deepfake', hp: 8, sp: 175, r: 17, sc: 70, cost: 4, w: 11, col: '#6fe0d0', tip: 'It looks like one of you. Do not trust it' }];
 // What each enemy is in real life. Shown between waves and in the malware book.
 const FACTS = [
   'A real virus hides inside a normal file or program. It spreads when somebody opens that file.',
@@ -307,14 +311,22 @@ const FACTS = [
   'A zero-day is a hole that nobody knew about, so the makers had zero days to fix it. Installing updates quickly closes such holes once they are known.',
   'Not malware, but real history. Hitler was the dictator of Germany from 1933 to 1945. He started the Second World War in Europe and is responsible for the Holocaust, the murder of six million Jews, and of millions of other people. The Allied countries defeated him together.',
   'The first tanks were used in 1916. In computing, a brute-force attack is similar: no tricks, only power. Long passwords stop it.',
-  'One soldier is weak, a whole row is not. A botnet works the same way: many weak computers that follow one order.'];
+  'One soldier is weak, a whole row is not. A botnet works the same way: many weak computers that follow one order.',
+  'Some malware is only a dropper: a small program that sits in one place and keeps fetching new malware. Cleaning up what it brings does not help while the dropper is still there.',
+  'Adware shows you ads that you never asked for, and often watches what you do to sell it. It usually comes along with free programs, so read every step of an installer.',
+  'A deepfake copies the face or the voice of a real person with artificial intelligence. If a friend suddenly asks for money or a password, call them back on the number you know.'];
 const MODES = [null,
   ['Blackout', 'Stay close together for more light', '#9fb4ff'],
   ['Uplink', 'Hold the circle to heal and blast every enemy', '#5dffb0'],
   ['Swarm', 'Weak enemies, but a lot of them', '#ff466e'],
   ['Data thief', 'A golden thief is coming. Do not let it escape', '#ffd84d'],
   ['Meteor shower', 'Watch the shadows on the ground. Meteors hurt enemies too', '#ff8a3d'],
-  ['Low gravity', 'Everything slides, floats and flies further', '#b9a8ff']];
+  ['Low gravity', 'Everything slides, floats and flies further', '#b9a8ff'],
+  ['Nest hunt', 'Destroy every nest, or they never stop', '#c8e03a'],
+  ['Fork bombs', 'Stand next to each bomb to defuse it in time', '#ff6a3d'],
+  ['Protect the PC', 'Keep the old computer alive until the scan is done', '#4fd6ff'],
+  ['Password run', 'Carry the note to the terminal. The carrier cannot shoot', '#ffe14d']];
+const NESTS = 7, BOMBS = 8, GUARDING = 9, PASSWORD = 10; // numbers in MODES that are missions
 const DIFFS = [ // b: how many enemies, hp: their health, sp: their speed, sc: points and coins
   { n: 'Easy', t: 'Fewer and weaker enemies, and 2 extra health. Fewer points and coins.', b: .8, hp: .75, sp: .92, sc: .7, up: 2 },
   { n: 'Normal', t: 'The game as it is meant to be.', b: 1, hp: 1, sp: 1, sc: 1, up: 0 },
@@ -407,6 +419,21 @@ const UPGRADES = [
   ['Mastery', 'Your class power becomes much stronger', p => !p.ms, p => p.ms = 1]];
 const EV = { KILL: 1, HURT: 2, DOWN: 3, REVIVE: 4, POWER: 5, BOSS: 6, PICK: 7, BEAM: 8, BLAST: 9, BLOCK: 10, WAVE: 11, CLEAR: 12, JOIN: 13, DEBUT: 14, OVER: 15, DRIVE: 16, EVO: 37, MODE: 17, UPLINK: 18, RETURN: 19, BOX: 20, SLIP: 21,
   EVOLVE: 22, LOCK: 23, DECRYPT: 24, PHASE: 25, SAY: 26, COMBO: 27, LAST: 28, ESCAPE: 29, LOOT: 30, RISK: 31, GIFT: 32, ZAP: 33, COPY: 34, KO: 35, AURA: 36, SMASH: 38, ARTY: 39, CANNON: 40, MARCH: 41 };
+
+/* ---------- Parts: everything version 15 added ----------
+   Each part is an object in PARTS with only the functions it needs. The world calls them at the right moment:
+     fresh(w, p) a player starts a game     wave(w) a wave begins       step(w, dt) every step of a wave
+     busy(w) true: the wave cannot end yet  kill(w, e, p) p destroyed e  cleared(w) a wave is won      rest(w) the pause begins
+   and the page of every player calls:      hud(t) on top of everything  hero(p, t) after a hero is drawn
+   Things on the ground live in world.O and view.O: k kind, x, y, h health 0..1, t seconds, c progress 0..1, s any small number.
+   How a kind looks is in THINGS[k]: draw(o, t) on the ground, sign(o, t) above everything, dot: its color on the small map, mark(o): [color, letter] for the pointer at the edge.
+   What an event does on the page is in NEWS[number](x, y, a, b, p, name, color). */
+const PARTS = [], THINGS = {}, NEWS = {}, every = (name, ...all) => { for (const o of PARTS) o[name]?.(...all); };
+const CRYPT = 1, PC = 2, NOTE = 3, TERMINAL = 4, DEAL = 5, CRATE = 8, DEALER = 9; // kinds of things. CRYPT: a ticking bomb, DEAL to DEAL + 2: what the dealer sells
+// More about a player that every page has to know. All are numbers and start at 0.
+// gun: power weapon, gt: seconds left, armor: hits the mech still takes, dare and dares: which dare and its state (0 open, 1 done, 2 failed), dn: its progress, rr: rerolls, rn: how often rerolled, carry: has the note, blue and need: the last chance, poss: a ghost steers an enemy
+const EXTRA = ['gun', 'gt', 'armor', 'dare', 'dares', 'dn', 'rr', 'rn', 'carry', 'blue', 'need', 'poss'];
+const turnOf = (wave, left, rn) => (wave * 4 + left) * 8 + rn % 8; // the number of one choice of an upgrade, so one click counts once
 
 const rnd = (a, b) => a + Math.random() * (b - a);
 const pick = list => list[Math.random() * list.length | 0];
@@ -601,7 +628,7 @@ class World {
     Object.assign(this, { E: [], B: [], D: [], T: [], K: [], q: [], wave: 0, score: 0, combo: 0, ct: 0, st: 0, pt: 0, nid: 1, seen: new Set(),
       od: 0, ot: 0, fz: 0, mode: 0, zone: null, twin: null, paused: false,
       haz: [], sm: [], holes: [], cut: null, slo: 0, done: 0, solo: 0, said: {}, king: false, bonus: 0, risk: 0, offer: 0, teach: null, mc: 0, lastE: 0, vs: 0, tw: [0, 0], win: -1,
-      ms: 0, mu: 0, wg: 0, mt: new Map(), warn: [], fun: { k: 0, t: 0 } });
+      ms: 0, mu: 0, wg: 0, mt: new Map(), warn: [], fun: { k: 0, t: 0 }, O: [], els: [] }); // els: the elite enemies
     this.skip = 0; // waves that were not played because the game began with the final battle
   }
 
@@ -617,6 +644,8 @@ class World {
       lk: 190, dr: 0, bl: 0, ho: 0, bo: 0, re: 0, rf: 0, ft: 0, ab: 0, slow: 0, link: 0, ch: null, kills: 0, saves: 0 }, spawnSpot(p.slot, this.vs));
     if (this.vs) { const own = [...this.P.values()].filter(o => team(o) === team(p)).length; p.hp = p.max = VS_HP + (own * 2 >= this.P.size ? 0 : own > 1 ? 3 : 5); } // the smaller team gets more health
     else { p.hp = p.max += DIFFS[this.diff].up; if (!this.teach) PERKS.forEach((o, i) => { if (perkMask(p.i.k[2]) >> i & 1) o[3](p); }); }
+    for (const k of EXTRA) p[k] = 0;
+    every('fresh', this, p);
   }
 
   sync(inputs) {
@@ -686,7 +715,7 @@ class World {
     this.seat();
     this.run++;
     this.skip = this.wave = FINAL - 1;
-    for (let ty = 1; ty < KERNEL; ty++) this.seen.add(ty); // no introductions of old enemies in the middle of the boss fight
+    for (const ty of REGULAR) this.seen.add(ty); // no introductions of old enemies in the middle of the boss fight
     for (const p of this.P.values()) { this.fresh(p); this.equip(p); }
     this.rest(() => FINAL_CHOICES);
   }
@@ -1181,7 +1210,7 @@ class World {
     const list = [];
     while (budget >= 1) {
       const options = [];
-      for (let ty = 0; ty < KERNEL; ty++) if (this.allowed(ty) && TYPES[ty].cost <= budget)
+      for (const ty of REGULAR) if (this.allowed(ty) && TYPES[ty].cost <= budget)
         for (let k = ty === VIRUS ? 5 : ty === WORM ? 4 : 2; k--;) options.push(ty);
       const ty = pick(options);
       list.push(ty);
@@ -1198,7 +1227,7 @@ class World {
       p.safe = p.slide = 1.5; p.ch = null; p.vote = null; p.lock = p.sl = p.wound = p.cold = 0;
       if (this.vs) { p.hp = p.max; p.ab = 0; Object.assign(p, spawnSpot(p.slot, 1)); }
     }
-    const boss = this.wave % 5 === 0;
+    const boss = this.wave % 5 === 0; this.O = []; this.els = [];
     this.ms = this.nx; this.nx = this.newSeed(); // the next map is known early, so every browser can paint it in advance
     this.mu = this.wg = 0; this.mt = new Map(); this.warn = []; this.fun = { k: 0, t: 0 };
     this.zone = this.twin = null;
@@ -1212,7 +1241,7 @@ class World {
     this.q = this.plan(this.budget() * (this.wave % FINAL === 0 ? .25 : boss ? .5 : 1)); // the last boss brings his own army
     if (this.mode === 3) this.q = Array.from({ length: Math.ceil(this.budget() * 1.1) }, () => Math.random() < .55 ? WORM : VIRUS);
     if (this.mode === 4) this.q.splice(Math.min(7, this.q.length), 0, THIEF);
-    for (let ty = 1; ty < KERNEL; ty++) if (this.allowed(ty) && !this.seen.has(ty)) {
+    for (const ty of REGULAR) if (ty && this.allowed(ty) && !this.seen.has(ty)) {
       this.seen.add(ty);
       this.q.splice(2, 0, ty);
       this.event(EV.DEBUT, 0, 0, ty);
@@ -1226,6 +1255,7 @@ class World {
     this.event(EV.WAVE, 0, 0, this.wave);
     if (this.mode) this.event(EV.MODE, 0, 0, this.mode);
     if (this.risk) this.event(EV.RISK, 0, 0, this.risk);
+    every('wave', this);
   }
 
   // The pause between two waves or rounds, with an upgrade for everybody.
@@ -1237,11 +1267,14 @@ class World {
     for (const p of this.P.values()) { p.left = picks(p); p.ch = this.deal(p); p.vote = null; if (p.st) { p.st = 0; p.hp = 3; } }
     this.offer = !this.vs && this.wave > 1 && (this.wave + 1) % 5 && Math.random() < .5 ? 1 + (Math.random() * 3 | 0) : 0;
     this.event(EV.CLEAR, 0, 0, this.wave);
+    this.O = []; this.els = [];
+    every('rest', this);
   }
   cleared() {
     const r = this.risk;
     this.score += this.wave * 50 * this.P.size;
     this.risk = 0;
+    every('cleared', this);
     if (r === 2) this.bonus += 40;
     if (r === 3) for (const p of this.P.values()) { p.max = Math.min(12, p.max + 1); p.hp = p.max; }
     this.rest(() => r === 1 ? 2 : 1);
@@ -1366,6 +1399,7 @@ class World {
     if (e.ty === TANK) this.blast(e.x, e.y, 200, e.mx * .13, p); // its ammunition goes up: enough for every trooper beside it, on every wave
     if (p && p.bl) this.blast(e.x, e.y, e.r + 40 + p.bl * 18, p.bl, p);
     this.fall(e, p);
+    every('kill', this, e, p);
     if (left) this.peace(e, left);
   }
 
@@ -1430,7 +1464,7 @@ class World {
         const [w, k] = p.i.u, [rw, yes] = p.i.r;
         if (this.offer && p.vote === null) { if (rw === this.wave) p.vote = yes; else if (this.pt > 20) p.vote = 0; else waiting = true; }
         if (!p.ch) continue;
-        if (w === this.wave * 4 + p.left && k < p.ch.length) this.take(p, k); // the number changes with every choice, so one click counts once
+        if (w === turnOf(this.wave, p.left, p.rn) && k < p.ch.length) this.take(p, k);
         else if (this.pt > (this.wave === this.skip ? 75 : 25)) this.take(p, 0); // more time when there are many to choose
         if (p.ch) waiting = true;
       }
@@ -1461,6 +1495,8 @@ class World {
     this.links(dt);
     this.traps(dt);
     this.special(dt);
+    if (!this.vs) every('step', this, dt);
+    if (this.ph !== 1) return;
     const slow = dt * (this.fun.k === 2 ? .04 : this.fz > 0 ? .15 : this.ot > 0 ? .5 : 1);
     for (const e of this.E) e.guard = false;
     for (const e of [...this.E]) if (!e.dead) this.moveEnemy(e, e.ty === TANK && this.fz > 0 ? Math.max(slow, dt * .45) : slow); // ice cannot stop an engine completely
@@ -1471,7 +1507,7 @@ class World {
     this.E = this.E.filter(e => !e.dead);
     if (this.ph !== 1) return;
     if (this.vs) this.round(real);
-    else if (this.E.length || this.q.length || this.warn.length || this.cut) this.done = 0;
+    else if (this.E.length || this.q.length || this.warn.length || this.cut || PARTS.some(o => o.busy?.(this))) this.done = 0;
     else if (!this.done) { this.done = 1.2; this.slo = 1; this.haz = []; this.B = this.B.filter(b => !hostile(b)); this.event(EV.LAST); }
     else if ((this.done -= real) <= 0) this.cleared();
   }
@@ -2037,12 +2073,12 @@ class World {
       P: [...this.P.values()].map(p => ({ id: p.id, slot: p.slot, name: p.name, cls: p.cls, x: p.x, y: p.y, a: p.a, hp: p.hp, max: p.max, st: p.st, rev: p.rev,
         bleed: p.bleed / 20, safe: p.hide > 0 ? 2 : p.safe > 0 ? 1 : 0, sp: p.sp * this.boost(p, 's'), dc: p.dc, dr: p.dr, lk: p.lk, fd: p.fd / this.boost(p, 'r'), dash: p.i.d,
         z: this.ph === 1 && !p.st ? p.z : 0, aura: p.aura, ev: p.ev, lock: clamp(p.lock / 12, 0, 1), hat: p.i.k[0], skin: p.i.k[1], left: p.left, vote: p.vote, cg: p.ch ? p.ch.map(i => p.got[i] || 0) : null,
-        won: p.i.k[3] || 0,
+        won: p.i.k[3] || 0, ...Object.fromEntries(EXTRA.map(k => [k, p[k] || 0])),
         aw: this.ph === 3 ? [p.slips, p.best, p.hits, p.boxes, p.heals] : null,
         ab: p.st === 2 ? clamp(1 - p.ab / 10, 0, 1) : clamp(1 - p.ab / (CLASSES[p.cls].cd * p.ac) * this.boost(p, 'p'), 0, 1), slow: p.slow, ch: p.ch, kills: p.kills, saves: p.saves, rf: p.rf > 0 ? 1 : 0, rg: this.reach(p), f: p.i.f && !p.st && this.ph === 1 ? 1 : 0 })),
       E: this.E.map(e => ({ id: e.id, ty: e.ty, x: e.x, y: e.y, hp: clamp(e.hp / e.mx, 0, 1), a: e.a, ch: clamp(e.ch, 0, 1), fl: e.fl > 0, cloak: e.cloak, guard: e.guard, latch: e.latch, m: e.m ? e.m.slot : 7, burn: e.bn > 0, cold: e.cold > 0, rage: e.rage })),
       A: this.A.filter(a => a.life >= 0).map(a => ({ id: a.cls, cls: a.cls, x: a.x, y: a.y, a: a.a, st: a.st, life: Math.min(3, a.life) })),
-      B: this.B, D: this.D, T: this.T, K: this.K
+      B: this.B, D: this.D, T: this.T, K: this.K, O: this.O, els: this.els.filter(o => !o.e.dead).map(o => [o.e.id, o.k, o.n]) // els: number of the enemy, its trait, its name
     };
   }
 }
@@ -2073,7 +2109,8 @@ function encode(v) {
   return { vr: VERSION, r: v.run, h: v.ph, w: v.w, t: +v.t.toFixed(3), s: v.sc, c: v.cb, m: v.mu, k: r(v.ct * 100), n: v.n, q: +v.pt.toFixed(1),
     p: v.P.map(p => [p.id, p.slot, p.name, p.cls, r(p.x), r(p.y), +p.a.toFixed(2), p.hp, p.max, p.st, r(p.rev * 100), r(p.bleed * 100), p.safe, r(p.sp), +p.dc.toFixed(2), p.dr, p.lk,
       +p.fd.toFixed(3), p.dash, r(p.ab * 100), p.slow, p.ch || 0, p.kills, p.saves, p.rf, r(p.rg), p.f,
-      p.ev, r(p.lock * 100), p.hat * 10 + p.skin, p.left, p.vote ?? -1, p.cg || 0, p.aw || 0, +p.z.toFixed(1), r(p.aura), p.won || 0]),
+      p.ev, r(p.lock * 100), p.hat * 10 + p.skin, p.left, p.vote ?? -1, p.cg || 0, p.aw || 0, +p.z.toFixed(1), r(p.aura), p.won || 0, EXTRA.some(k => p[k]) ? EXTRA.map(k => r(p[k] * 10) / 10) : 0]),
+    ob: v.O.slice(0, 14).map(o => [o.k, r(o.x), r(o.y), r((o.h || 0) * 100), +(o.t || 0).toFixed(1), r((o.c || 0) * 100), o.s || 0]), el: v.els.slice(0, 6),
     a: [v.diff, v.vs, v.risk, v.offer, v.slo, v.bonus, v.tw[0], v.tw[1], v.win, v.want, v.skip], l: v.sm.map(s => [r(s.x), r(s.y), +s.life.toFixed(1)]), g: v.haz.slice(0, 18).map(h => [h.k, r(h.x), r(h.y), r(h.r), +h.t.toFixed(2)]),
     j: v.cut ? [v.cut.ty, r(v.cut.x), r(v.cut.y), +v.cut.t.toFixed(2), v.cut.o || 0] : 0, x: [v.ms, v.gone, v.fun.k, +v.fun.t.toFixed(1), v.nx, v.wg], y: v.warn.slice(0, 24).map(w => [r(w.x), r(w.y), w.ty, +w.t.toFixed(2)]),
     o: [r(v.od * 100), +v.ot.toFixed(1), +v.fz.toFixed(1), v.mode, v.paused ? 1 : 0], z: v.zone ? [r(v.zone.x), r(v.zone.y), r(v.zone.c * 100)] : 0,
@@ -2099,7 +2136,8 @@ function decode(s) {
       st: num(p[9]), rev: num(p[10]) / 100, bleed: num(p[11]) / 100, safe: num(p[12]), sp: num(p[13]), dc: num(p[14]) || 1, dr: clamp(num(p[15]), 0, 6), lk: num(p[16]), fd: num(p[17]) || .2, dash: num(p[18]),
       ab: num(p[19]) / 100, slow: num(p[20]), ch: Array.isArray(p[21]) ? p[21].map(num).filter(k => UPGRADES[k]) : null, kills: num(p[22]), saves: num(p[23]), rf: num(p[24]), rg: num(p[25]) || 500, f: num(p[26]),
       ev: num(p[27]) & 127, lock: num(p[28]) / 100, hat: clamp(num(p[29]) / 10 | 0, 0, HATS.length - 1), skin: clamp(num(p[29]) % 10 | 0, 0, SKINS.length - 1), left: num(p[30]), vote: num(p[31]) < 0 ? null : num(p[31]),
-      cg: Array.isArray(p[32]) ? p[32].map(num) : null, aw: Array.isArray(p[33]) ? p[33].map(num) : null, z: num(p[34]), aura: num(p[35]), won: clamp(num(p[36]) | 0, 0, 999) })),
+      cg: Array.isArray(p[32]) ? p[32].map(num) : null, aw: Array.isArray(p[33]) ? p[33].map(num) : null, z: num(p[34]), aura: num(p[35]), won: clamp(num(p[36]) | 0, 0, 999), ...Object.fromEntries(EXTRA.map((k, i) => [k, num(p[37]?.[i])])) })),
+    O: (Array.isArray(s.ob) ? s.ob : []).slice(0, 14).map(o => ({ k: num(o[0]), x: num(o[1]), y: num(o[2]), h: num(o[3]) / 100, t: num(o[4]), c: num(o[5]) / 100, s: num(o[6]) })), els: (Array.isArray(s.el) ? s.el : []).slice(0, 6).map(o => o.map(num)),
     diff: clamp(num(s.a?.[0]) | 0, 0, 2), vs: num(s.a?.[1]), risk: clamp(num(s.a?.[2]) | 0, 0, 3), offer: clamp(num(s.a?.[3]) | 0, 0, 3), slo: num(s.a?.[4]), bonus: num(s.a?.[5]), tw: [num(s.a?.[6]), num(s.a?.[7])], win: num(s.a?.[8]), want: num(s.a?.[9]), teach: null,
     skip: num(s.a?.[10]) ? FINAL - 1 : 0,
     sm: (s.l || []).slice(0, 6).map(o => ({ x: num(o[0]), y: num(o[1]), life: num(o[2]) })), haz: (s.g || []).slice(0, 18).map(o => ({ k: num(o[0]), x: num(o[1]), y: num(o[2]), r: num(o[3]), t: num(o[4]) })),
@@ -2107,7 +2145,7 @@ function decode(s) {
       o: Array.isArray(s.j[4]) ? s.j[4].slice(0, 15).map(o => [clamp(num(o?.[0]) | 0, 0, TYPES.length - 1), num(o?.[1]), num(o?.[2]), num(o?.[3])]) : [] } : null,
     ms: clamp(num(s.x?.[0]) | 0, 0, 1e6), nx: clamp(num(s.x?.[4]) | 0, 0, 1e6), gone: num(s.x?.[1]) | 0, wg: num(s.x?.[5]) | 0, fun: { k: num(s.x?.[2]), t: num(s.x?.[3]) },
     warn: (s.y || []).slice(0, 24).map(w => ({ x: num(w[0]), y: num(w[1]), ty: clamp(num(w[2]) | 0, 0, TYPES.length - 1), t: num(w[3]) })),
-    od: num(s.o?.[0]) / 100, ot: num(s.o?.[1]), fz: num(s.o?.[2]), mode: clamp(num(s.o?.[3]) | 0, 0, 6), paused: !!s.o?.[4], zone: s.z ? { x: num(s.z[0]), y: num(s.z[1]), c: num(s.z[2]) / 100 } : null,
+    od: num(s.o?.[0]) / 100, ot: num(s.o?.[1]), fz: num(s.o?.[2]), mode: clamp(num(s.o?.[3]) | 0, 0, MODES.length - 1), paused: !!s.o?.[4], zone: s.z ? { x: num(s.z[0]), y: num(s.z[1]), c: num(s.z[2]) / 100 } : null,
     A: (Array.isArray(s.al) ? s.al : []).slice(0, CLASSES.length).map(o => { const cls = clamp(num(o[0]) | 0, 0, LAST_CLASS); return { id: cls, cls, x: num(o[1]), y: num(o[2]), a: num(o[3]), st: num(o[4]), life: num(o[5]) }; }),
     E, B, D: s.d.map(d => ({ x: num(d[0]), y: num(d[1]), life: num(d[2]) })), T: s.u.map(t => ({ x: num(t[0]), y: num(t[1]), a: num(t[2]), life: num(t[3]) })),
     K: s.i.map(k => ({ x: num(k[0]), y: num(k[1]), life: num(k[2]), k: clamp(num(k[3]) | 0, 0, 3) })), ev: s.v.map(o => o.map(num)) };
@@ -3227,6 +3265,7 @@ function handleEvents(list) {
       case EV.DEBUT: if (TYPES[a]) meet(a), FX.banner('New threat: ' + TYPES[a].n, TYPES[a].tip, TYPES[a].col); break;
       case EV.CLEAR: sound.play('revive'); FX.light('#5dffb0', .25); break;
       case EV.OVER: sound.play('over'); FX.bump(20); FX.light('#ff1f4b', .8); break;
+      default: NEWS[kind]?.(x, y, a, b, p, name, color);
     }
   }
 }
@@ -4361,7 +4400,7 @@ function beastModel(ty, q, col, ch = 0, aim = 0) {
       break; }
   }
 }
-const beastR = ty => ty >= KERNEL ? [175, 160, 125, 160, 165, 118, 170, 150, 122, 170, 60][ty - KERNEL] : ty === TROJAN ? 74 : ty === SNIPER ? 72 : TYPES[ty].r * 2.4 + 16;
+const beastR = ty => ty >= KERNEL ? [175, 160, 125, 160, 165, 118, 170, 150, 122, 170, 60, 130, 84, 60][ty - KERNEL] : ty === TROJAN ? 74 : ty === SNIPER ? 72 : TYPES[ty].r * 2.4 + 16;
 const BIGGER = 1.3;
 const looks = ty => ty >= KERNEL ? 12 : ty === WALL ? 16 : 8, moments = ty => ty >= KERNEL ? 8 : 6; // directions, and pictures for one step
 function putBeast(ty, dir, f, ch, col) {
@@ -4428,7 +4467,7 @@ function warm(wave, boss) {
       if (boss === HITLER) for (let ch = 1; ch < 3; ch++) for (let d = 0; d < looks(boss); d++) for (let f = 0; f < moments(boss); f += 2) { res = Math.round(usual * growth(boss) * 10) / 10; putBeast(boss, d, f, ch, TYPES[boss].col); res = usual; yield; } // his other poses
       return; }
     for (const [cls, c, skin, hat] of squad) for (let d = 0; d < YAWS; d++) for (let f = 0; f < STEPS + 4; f++) { const w = f < STEPS; res = Math.round(usual * 15.5) / 10; drawHero({ x: 0, cls, skin, hat, a: d / YAWS * TAU, air: false }, w ? (f + .5) / STEPS * TAU / 15 : ((f - STEPS) * 2 + .5) / STEPS * TAU / 3, c, w, 0); res = usual; yield; }
-    for (let ty = 0; ty < KERNEL; ty++) if (TYPES[ty].w <= wave + 1) for (let d = 0; d < looks(ty); d++) for (let f = 0; f < moments(ty); f++) { res = Math.round(usual * BIGGER * 10) / 10; putBeast(ty, d, f, ty === WALL ? 2 : 0, TYPES[ty].col); res = usual; yield; }
+    for (const ty of REGULAR) if (ty !== FAKE && TYPES[ty].w <= wave + 1) for (let d = 0; d < looks(ty); d++) for (let f = 0; f < moments(ty); f++) { res = Math.round(usual * BIGGER * 10) / 10; putBeast(ty, d, f, ty === WALL ? 2 : 0, TYPES[ty].col); res = usual; yield; }
   })(); }
   if (!jobs) return true;
   warming = true; const end = performance.now() + 5; while (performance.now() < end) if (jobs.next().done) { jobs = null; break; } warming = false;
@@ -4523,6 +4562,7 @@ function drawShip(p, t) {
   if (p.z > .4) label(Math.round(p.aura).toLocaleString('en') + ' aura', p.x, p.y - 90, Math.max(20, least * hud / scale), '#fff');
   if (p.lock) { g.save(); g.translate(p.x, p.y - 74); stamp('padlock', 18, () => { limb(-5, -2, 0, -20, 5, -2, 3.4, '#c8d0de'); ball(0, 3, 9, 8, '#ffd23d'); oval(0, 3, 2, 2, '#4a3208'); }); g.restore(); g.strokeStyle = '#ffd23d'; g.lineWidth = 3; g.beginPath(); g.arc(p.x, p.y - 73, 17, -Math.PI / 2, -Math.PI / 2 + TAU * p.lock); g.stroke(); }
   if (p.slow === 1) bubble('Leech! Help ' + p.name, p.x, p.y - 64, '#ff3b2f');
+  every('hero', p, t);
 }
 
 // The sign over your own hero, on top of everything else.
@@ -4694,6 +4734,7 @@ function draw(t) {
   drawHaz(t);
   if (stage.on) stageFloor(t);
   if (view.zone) drawZone(view.zone, t);
+  for (const o of view.O) if (inView(o, 260)) THINGS[o.k]?.draw?.(o, t);
   FX.paintChunks();
   for (const h of FX.holes) {
     const k = Math.min(1, h.life * 3, (h.max - h.life) * 6), r = h.r * .34 * k;
@@ -4766,6 +4807,7 @@ function draw(t) {
   g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; g.lineCap = 'butt';
   if (rich) { layer(GPU.topG); if (!stage.on) drawAim(t); for (const l of later) label(...l); }
   drawMe(t); drawWarnings(t);
+  for (const o of view.O) if (inView(o, 260)) THINGS[o.k]?.sign?.(o, t);
   for (const o of FX.words) { // pops up, stays, and folds away
     const age = o.max - o.life, k = calm ? 1 : Math.min(1, age * 11) * (1 + .3 * Math.max(0, 1 - age * 7)) * Math.min(1, o.life * 9); if (k < .05) continue;
     g.save(); g.translate(o.x, o.y); g.rotate(o.turn); g.scale(k, k); lettering(o.size); const r = g.measureText(o.text).width * .5 + o.size * .42;
@@ -4828,6 +4870,7 @@ function drawPointers(t) {
     blocks = ['corner', 'bDash', 'bAb', 'bOv', 'bAura'].map(id => $(id).getBoundingClientRect()).filter(r => r.width).map(r => ({ l: r.left * k, r: r.right * k, t: r.top * k, b: r.bottom * k }));
   }
   if (view.zone) pointer(view.zone, a => { g.globalAlpha *= .75; g.strokeStyle = '#5dffb0'; g.lineWidth = 2.5; circle(0, 0, 9); g.stroke(); arrow(a, 20, 8, '#5dffb0'); });
+  for (const o of view.O) { const m = THINGS[o.k]?.mark?.(o); if (m) pointer(o, a => { g.fillStyle = INK; circle(0, 0, 17); g.fill(); g.strokeStyle = m[0]; g.lineWidth = 3; g.stroke(); label(m[1], 0, 7, 19, m[0]); arrow(a, 27, 9, m[0]); }); }
   for (const w of view.warn) pointer(w, a => { g.globalAlpha *= .45 + .25 * Math.sin(t * 12); label('!', 0, 7, isBoss(w.ty) ? 34 : 20, '#ff5a5a'); arrow(a, 16, 6, '#ff5a5a'); });
   for (const e of view.E) if (!e.cloak && (e.ty >= THIEF || view.n < 5) && !view.teach) pointer(e, a => { g.globalAlpha *= .6; arrow(a, 8, e.ty >= THIEF ? 15 : 9, e.ty === THIEF ? '#ffd84d' : '#ff5a5a'); });
   const own = myself();
@@ -4873,6 +4916,7 @@ function drawMini(t) {
   if (view.zone) { g.strokeStyle = '#5dffb0'; g.lineWidth = 2; circle(m.x + view.zone.x * k, m.y + view.zone.y * k, 6 + Math.sin(t * 5)); g.stroke(); }
   if (view.mode !== 1) for (const e of view.E) if (!e.cloak) dot(e, isBoss(e.ty) ? 6.5 : 2.4, isBoss(e.ty) ? TYPES[e.ty].col : e.ty === THIEF ? '#ffd84d' : '#ff5a5a'); // not in the dark
   for (const e of view.K) if (!e.k) dot(e, 2.2, '#5dffb0');
+  for (const o of view.O) if (THINGS[o.k]?.dot) { dot(o, 6, INK); dot(o, 4.6, THINGS[o.k].dot); }
   for (const a of view.A || []) dot(a, 2.6, '#ffffff');
   for (const p of view.P) if (p.st < 2 && p.id !== net.id && !(view.vs && own && team(p) !== team(own))) { if (p.st && Math.sin(t * 9) > 0) dot(p, 7, '#ff4a5a'); dot(p, 4, PLAYER_COLORS[p.slot]); }
   if (own) { const x = m.x + me.x * k, y = m.y + me.y * k; g.translate(x, y); g.rotate(me.a); g.beginPath(); g.moveTo(8.5, 0); g.lineTo(-5, -5.5); g.lineTo(-2.5, 0); g.lineTo(-5, 5.5); g.closePath(); g.lineWidth = 3; g.strokeStyle = '#07060f'; g.stroke(); g.fillStyle = '#fff'; g.fill(); }
@@ -4937,6 +4981,7 @@ function drawHud(t) {
     paper(-wide + 26, -42, wide * 2 - 52, 66, '#fff3d2', 12); label(b.text, 0, 12, big, b.color); g.restore();
     if (b.sub) { const size = fit(b.sub, 20); lettering(size); const w = g.measureText(b.sub).width + 34; paper(SW / 2 - w / 2, 254, w, 34, '#ffd21f', 5); print(b.sub, SW / 2, 278, size); } g.globalAlpha = 1;
   }
+  if (view.ph === 1) every('hud', t);
 
 }
 
@@ -6408,7 +6453,7 @@ function choose(k) {
   const p = myself();
   if (view.ph !== 2 || !p) return;
   if (asking(p)) { if (k < 2) { me.r = [view.w, k ? 0 : 1]; sound.play(k ? 'pick' : 'lock'); } return; }
-  const turn = view.w * 4 + p.left;
+  const turn = turnOf(view.w, p.left, p.rn);
   if (p.ch && k < p.ch.length && me.u[0] !== turn) { me.u = [turn, k]; sound.play('pick'); }
 }
 // Who did something special? Every award goes to the best one.
@@ -6442,7 +6487,7 @@ function menus() {
       for (const [id, what] of [['bRestart', 'restart'], ['bExit', 'exit']]) $(id).setAttribute('aria-pressed', sure === what);
     } }
   if (view.ph !== lastPhase) { if (view.ph !== 1) releaseAll(); if (view.ph === 1 || view.ph === 4) document.activeElement?.blur?.(); lastPhase = view.ph; }
-  const picked = p && me.u[0] === view.w * 4 + p.left, ask = p && asking(p);
+  const picked = p && me.u[0] === turnOf(view.w, p.left, p.rn), ask = p && asking(p);
   const key = JSON.stringify([view.ph, view.w, view.run, net.host, net.ready, spectator, p?.ch, picked, ask, view.offer, view.diff, view.want, view.win, bank.c, bank.met.length, view.P.map(o => [o.id, o.name, o.cls, view.ph === 3 && o.kills, !!o.ch, o.left, o.vote, o.won])]);
   if (key === shown) return;
   shown = key; document.body.classList.remove('load');
@@ -6513,6 +6558,12 @@ function menus() {
     $('bAgain').hidden = $('bLobby').hidden = !net.host; $('overWait').textContent = net.host ? '' : 'Waiting for the host to restart.';
   }
 }
+
+/* ---------- Part: missions ---------- */
+/* ---------- Part: supply drops, power weapons and the mech ---------- */
+/* ---------- Part: elite enemies, new malware and the dealer ---------- */
+/* ---------- Part: cursed cards, dares, contracts and the ending ---------- */
+/* ---------- Part: moves for two ---------- */
 
 /* ---------- Controls ---------- */
 const OPPOSITE = { KeyW: ['KeyS', 'ArrowDown'], ArrowUp: ['KeyS', 'ArrowDown'], KeyS: ['KeyW', 'ArrowUp'], ArrowDown: ['KeyW', 'ArrowUp'],
